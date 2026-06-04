@@ -39,7 +39,7 @@ FINAL_REPORT_SYSTEM = """You are an investment analyst compiling a final Reddit 
 - End with a clear list of all posts covered
 - Be comprehensive and actionable for an investor"""
 
-FINAL_REPORT_USER = """Compile the following individual post analyses into a comprehensive investment report for r/{subreddit} over {time_filter}.
+FINAL_REPORT_USER = """Compile the following individual post analyses into a comprehensive investment report for {subreddit} over {time_filter}.
 
 ## Individual Post Analyses
 {analyses}
@@ -78,7 +78,7 @@ COMPLETE_REPORT_SYSTEM = """You are an investment analyst assistant compiling a 
 - End with a complete clickable index of all posts covered
 - Output the report in clean markdown format"""
 
-COMPLETE_REPORT_USER = """## r/{subreddit} — {time_filter}
+COMPLETE_REPORT_USER = """## {subreddit} — {time_filter}
 
 {posts_section}
 
@@ -138,7 +138,7 @@ BATCH_SYNTHESIS_SYSTEM = """You are an investment analyst compiling a final Redd
 - End with a complete clickable index of all posts covered
 - Output the report in clean markdown format"""
 
-BATCH_SYNTHESIS_USER = """Compile the following batch analyses into a comprehensive investment report for r/{subreddit} over {time_filter}.
+BATCH_SYNTHESIS_USER = """Compile the following batch analyses into a comprehensive investment report for {subreddit} over {time_filter}.
 
 ## Batch Analysis Results
 {all_summaries}

@@ -192,7 +192,7 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
         names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
         header = "📊 " + " + ".join(f"r/{n}" for n in names)
     else:
-        header = subreddit
+        header = f"r/{subreddit}"
 
     if mode == "multi":
         sys_prompt = MULTI_REPORT_SYSTEM
@@ -239,11 +239,13 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
 
     if mode == "search" and query:
         header = f"🔍 '{query}' in r/{subreddit}"
+    elif mode == "webnews" and query:
+        header = f"🌐 Web News: {query}"
     elif mode == "multi":
         names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
         header = "📊 " + " + ".join(f"r/{n}" for n in names)
     else:
-        header = subreddit
+        header = f"r/{subreddit}"
 
     if mode == "multi":
         from .prompts import MULTI_REPORT_SYSTEM, MULTI_REPORT_USER
