@@ -154,17 +154,24 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
     MAX_COMMENT_CHARS = 1000
     post_blocks = []
     for i, p in enumerate(posts, 1):
-        comments_lines = []
-        for c in p.get("comments", []):
-            body = c.get("body", "")
-            if len(body) > MAX_COMMENT_CHARS:
-                body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
-            comments_lines.append(
-                f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
-            )
-        comments_text = "\n".join(comments_lines) or "No comments available."
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
-        post_block = f"""### Post {i}: {p['title']}
+        if mode == "webnews":
+            post_block = f"""### {i}. {p['title']}
+**Source:** {p.get('author', 'news')} | **URL:** {p.get('permalink', 'N/A')}
+
+**Content:**
+{p.get('selftext', '') or 'No content available.'}"""
+        else:
+            comments_lines = []
+            for c in p.get("comments", []):
+                body = c.get("body", "")
+                if len(body) > MAX_COMMENT_CHARS:
+                    body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
+                comments_lines.append(
+                    f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
+                )
+            comments_text = "\n".join(comments_lines) or "No comments available."
+            post_block = f"""### Post {i}: {p['title']}
 **Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}{sub_tag}
 **URL:** {p.get('permalink', 'N/A')}
 
@@ -179,6 +186,8 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
 
     if mode == "search" and query:
         header = f"🔍 '{query}' in r/{subreddit}"
+    elif mode == "webnews" and query:
+        header = f"🌐 Web News: {query}"
     elif mode == "multi":
         names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
         header = "📊 " + " + ".join(f"r/{n}" for n in names)
@@ -260,17 +269,24 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
     MAX_COMMENT_CHARS = 1000
     blocks = []
     for i, p in enumerate(posts, 1):
-        comments_lines = []
-        for c in p.get("comments", []):
-            body = c.get("body", "")
-            if len(body) > MAX_COMMENT_CHARS:
-                body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
-            comments_lines.append(
-                f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
-            )
-        comments_text = "\n".join(comments_lines) or "No comments available."
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
-        blocks.append(f"""### Post {i}: {p['title']}
+        if mode == "webnews":
+            blocks.append(f"""### {i}. {p['title']}
+**Source:** {p.get('author', 'news')} | **URL:** {p.get('permalink', 'N/A')}
+
+**Content:**
+{p.get('selftext', '') or 'No content available.'}""")
+        else:
+            comments_lines = []
+            for c in p.get("comments", []):
+                body = c.get("body", "")
+                if len(body) > MAX_COMMENT_CHARS:
+                    body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
+                comments_lines.append(
+                    f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
+                )
+            comments_text = "\n".join(comments_lines) or "No comments available."
+            blocks.append(f"""### Post {i}: {p['title']}
 **Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}{sub_tag}
 **URL:** {p.get('permalink', 'N/A')}
 

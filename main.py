@@ -4,6 +4,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit
+from fetcher.web_search import search_news
 from summarizer.llm_client import DEFAULT_MODEL, generate_complete_report
 from summarizer.model_utils import choose_strategy
 from utils import load_memory, save_memory, save_report
@@ -57,13 +58,17 @@ st.session_state.setdefault("query", "")
 
 with st.sidebar:
     st.title("Redisum")
-    mode = st.radio("Mode", ["📊 Top Posts", "🔎 Search", "⚖️ Multi-Sub"], horizontal=True, key="mode")
-    label = "Subreddits (comma-sep)" if mode == "⚖️ Multi-Sub" else "Subreddit"
-    subreddit = st.text_input(label, key="subreddit")
-    if mode == "🔎 Search":
-        query = st.text_input("Query", key="query")
+    mode = st.radio("Mode", ["📊 Top Posts", "🔎 Search", "🌐 Web News", "⚖️ Multi-Sub"], horizontal=True, key="mode")
+    if mode == "🌐 Web News":
+        subreddit = st.text_input("Subreddit (optional)", key="subreddit", value="")
+        query = st.text_input("Query", key="query", value="")
     else:
-        query = None
+        label = "Subreddits (comma-sep)" if mode == "⚖️ Multi-Sub" else "Subreddit"
+        subreddit = st.text_input(label, key="subreddit")
+        if mode == "🔎 Search":
+            query = st.text_input("Query", key="query")
+        else:
+            query = None
     time_filter = st.selectbox("Range", ["1d", "5d", "7d", "30d", "1y", "all"], key="time_filter")
     post_limit = st.slider("Posts", 3, 50, key="post_limit")
     comment_limit = st.slider("Comments", 3, 20, key="comment_limit")
@@ -122,11 +127,11 @@ with tab_history:
 report_placeholder = tab_report.empty()
 
 if run_btn or st.session_state.pop("auto_run", False):
-    if not subreddit.strip():
+    if mode != "🌐 Web News" and not subreddit.strip():
         st.error("Enter a subreddit name.")
         st.stop()
 
-    if mode == "🔎 Search" and not (query or "").strip():
+    if mode in ("🔎 Search", "🌐 Web News") and not (query or "").strip():
         st.error("Enter a search query.")
         st.stop()
 
@@ -136,7 +141,14 @@ if run_btn or st.session_state.pop("auto_run", False):
     with tab_report:
         status = st.status("Fetching posts...", expanded=True)
 
-        if mode == "🔎 Search":
+        if mode == "🌐 Web News":
+            status.write(f"🌐 Searching news for '{query}'...")
+            try:
+                posts = search_news(query.strip(), limit=post_limit)
+            except Exception as e:
+                st.error(f"SearXNG error: {e}. Make sure SearXNG is running (default: http://localhost:4000)")
+                st.stop()
+        elif mode == "🔎 Search":
             status.write(f"🔎 Searching '{query}' in r/{subreddit} ({time_filter})...")
             posts = search_posts(subreddit.strip(), query.strip(), time_filter, post_limit, comment_limit)
         elif mode == "⚖️ Multi-Sub":
@@ -151,8 +163,9 @@ if run_btn or st.session_state.pop("auto_run", False):
                 comment_limit=comment_limit,
             )
         for i, p in enumerate(posts):
-            st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({len(p['comments'])} comments)")
-        status.write(f"✅ Fetched {len(posts)} posts with comments")
+            n = len(p.get("comments", []))
+            st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({f'{n} comments' if n else 'news'})")
+        status.write(f"✅ Fetched {len(posts)} {'news articles' if mode == '🌐 Web News' else 'posts'}")
 
         strat = choose_strategy(posts, model)
         if strat["mode"] == "one_shot":
@@ -166,8 +179,10 @@ if run_btn or st.session_state.pop("auto_run", False):
         report = None
         try:
             report = generate_complete_report(
-                posts, subreddit.strip(), time_filter, model,
-                mode=mode, query=query, subreddits=subreddit if mode == "⚖️ Multi-Sub" else None,
+                posts, (subreddit or "").strip() or ("Web News" if mode == "🌐 Web News" else ""),
+                time_filter, model,
+                mode=mode, query=query,
+                subreddits=subreddit if mode == "⚖️ Multi-Sub" else None,
             )
         except Exception as e:
             st.error(f"Failed to generate report: {e}")
@@ -213,18 +228,19 @@ if run_btn or st.session_state.pop("auto_run", False):
                 use_container_width=True,
             )
 
+        label = query if mode == "🌐 Web News" else f"r/{subreddit}"
         components.html(f"""
 <script>
 if (Notification.permission === "granted") {{
     new Notification("Redisum Report Ready", {{
-        body: "r/{subreddit} ({time_filter}) — {len(posts)} posts analyzed",
+        body: "{label} ({time_filter}) — {len(posts)} {'articles' if mode == '🌐 Web News' else 'posts'}",
         icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
     }});
 }} else if (Notification.permission !== "denied") {{
     Notification.requestPermission().then(function(p) {{
         if (p === "granted") {{
             new Notification("Redisum Report Ready", {{
-                body: "r/{subreddit} ({time_filter}) — {len(posts)} posts analyzed",
+                body: "{label} ({time_filter}) — {len(posts)} {'articles' if mode == '🌐 Web News' else 'posts'}",
                 icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
             }});
         }}

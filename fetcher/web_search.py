@@ -1,0 +1,50 @@
+import os
+import requests
+from datetime import datetime
+
+SEARXNG_URL = os.getenv("SEARXNG_URL", "http://localhost:4000")
+
+
+def search_news(query, limit=10, searxng_url=None):
+    url = (searxng_url or SEARXNG_URL).rstrip("/") + "/search"
+    params = {
+        "q": query,
+        "format": "json",
+        "categories": "news",
+        "language": "en-US",
+        "pageno": 1,
+    }
+    try:
+        resp = requests.get(url, params=params, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as e:
+        raise RuntimeError(f"SearXNG request failed: {e}")
+
+    results = data.get("results", [])
+    posts = []
+    for item in results[:limit]:
+        published = item.get("publishedDate", "")
+        posts.append({
+            "id": item.get("url", str(hash(item.get("title", "")))),
+            "title": item.get("title", "Untitled"),
+            "selftext": item.get("content", ""),
+            "score": 0,
+            "num_comments": 0,
+            "created_utc": _parse_date(published),
+            "url": item.get("url", ""),
+            "permalink": item.get("url", ""),
+            "author": item.get("engine", "news"),
+        })
+    return posts
+
+
+def _parse_date(date_str):
+    if not date_str:
+        return datetime.now().timestamp()
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(date_str.rstrip("Z"), fmt).timestamp()
+        except ValueError:
+            continue
+    return datetime.now().timestamp()
