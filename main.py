@@ -5,6 +5,7 @@ import streamlit.components.v1 as components
 
 from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit
 from fetcher.web_search import search_news
+from fetcher.article_extractor import fetch_article_content
 from summarizer.llm_client import DEFAULT_MODEL, generate_complete_report
 from summarizer.model_utils import choose_strategy
 from utils import load_memory, save_memory, save_report
@@ -55,6 +56,7 @@ st.session_state.setdefault("model", DEFAULT_MODEL)
 st.session_state.setdefault("ttl_days", 7)
 st.session_state.setdefault("mode", "📊 Top Posts")
 st.session_state.setdefault("query", "")
+st.session_state.setdefault("fetch_full", False)
 
 with st.sidebar:
     st.title("Redisum")
@@ -74,6 +76,7 @@ with st.sidebar:
     comment_limit = st.slider("Comments", 3, 20, key="comment_limit")
     model = st.text_input("Model", key="model")
     ttl_days = st.slider("Cache TTL", 1, 30, key="ttl_days")
+    fetch_full = st.checkbox("📄 Fetch full article content", value=False, key="fetch_full") if mode == "🌐 Web News" else False
     run_btn = st.button("Run Analysis", type="primary", use_container_width=True)
 
 tab_report, tab_history = st.tabs(["Report", "History"])
@@ -166,6 +169,22 @@ if run_btn or st.session_state.pop("auto_run", False):
             n = len(p.get("comments", []))
             st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({f'{n} comments' if n else 'news'})")
         status.write(f"✅ Fetched {len(posts)} {'news articles' if mode == '🌐 Web News' else 'posts'}")
+
+        if mode == "🌐 Web News" and st.session_state.get("fetch_full", False):
+            status.write("📄 Fetching full article content...")
+            total_snippets = sum(len(p.get("selftext", "")) for p in posts)
+            for i, p in enumerate(posts):
+                url = p.get("url") or p.get("permalink", "")
+                if not url:
+                    continue
+                article = fetch_article_content(url)
+                if article.get("content"):
+                    p["selftext"] = article["content"]
+                    p["_full_content"] = True
+                    p["_title_from_scrape"] = article.get("title", "")
+                st.caption(f"      {i+1}. {'✅' if article.get('content') else '⚠️'} {len(p['selftext'])} chars")
+            total_full = sum(len(p.get("selftext", "")) for p in posts)
+            status.write(f"📄 Full content: {total_snippets:,} → {total_full:,} chars ({'+' if total_full >= total_snippets else ''}{total_full - total_snippets:,})")
 
         strat = choose_strategy(posts, model)
         if strat["mode"] == "one_shot":
