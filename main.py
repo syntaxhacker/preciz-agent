@@ -2,6 +2,7 @@ import os
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
+import requests as _req
 
 from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit
 from fetcher.web_search import search_news
@@ -71,12 +72,22 @@ with st.sidebar:
             query = st.text_input("Query", key="query")
         else:
             query = None
-    time_filter = st.selectbox("Range", ["1d", "5d", "7d", "30d", "1y", "all"], key="time_filter")
-    post_limit = st.slider("Posts", 3, 50, key="post_limit")
-    comment_limit = st.slider("Comments", 3, 20, key="comment_limit")
+    if mode == "🌐 Web News":
+        post_limit = st.slider("Articles", 3, 50, key="post_limit")
+        fetch_full = st.checkbox("📄 Fetch full article content", value=False, key="fetch_full")
+        try:
+            _r = _req.get(os.getenv("SEARXNG_URL", "http://localhost:4000"), timeout=2)
+            st.markdown("🟢 SearXNG connected")
+        except Exception:
+            st.markdown("🔴 SearXNG disconnected")
+        time_filter = "7d"
+        comment_limit = 0
+    else:
+        time_filter = st.selectbox("Range", ["1d", "5d", "7d", "30d", "1y", "all"], key="time_filter")
+        post_limit = st.slider("Posts", 3, 50, key="post_limit")
+        comment_limit = st.slider("Comments", 3, 20, key="comment_limit")
     model = st.text_input("Model", key="model")
     ttl_days = st.slider("Cache TTL", 1, 30, key="ttl_days")
-    fetch_full = st.checkbox("📄 Fetch full article content", value=False, key="fetch_full") if mode == "🌐 Web News" else False
     run_btn = st.button("Run Analysis", type="primary", use_container_width=True)
 
 tab_report, tab_history = st.tabs(["Report", "History"])
