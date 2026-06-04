@@ -69,3 +69,39 @@ FINAL_REPORT_USER = """Compile the following individual post analyses into a com
 List every post analyzed in this report. Use the EXACT markdown link format below with the URLs from the "Posts With Links" section above.
 1. [**Post Title**](url) by u/author — Score: X, Comments: Y
 2. ..."""
+
+COMPLETE_REPORT_SYSTEM = """You are an investment analyst assistant compiling a comprehensive report from multiple Reddit posts and their top comments. Your report must:
+- Analyze each post individually for sentiment, key themes, and investor relevance
+- Synthesize across all posts to identify broader subreddit-level trends
+- Attribute all claims and quotes to specific users (@username)
+- Distinguish consensus views from contrarian/overlooked insights
+- End with a complete clickable index of all posts covered
+- Output the report in clean markdown format"""
+
+COMPLETE_REPORT_USER = """## r/{subreddit} — {time_filter}
+
+{posts_section}
+
+## Report Structure
+
+Produce the following sections:
+
+1. **Executive Summary** — 3-5 sentence overview: overall sentiment, most notable consensus, and the single best contrarian take across all posts.
+
+2. **Sentiment Breakdown** — For each post, note bullish/bearish/neutral. Reference specific post titles and @usernames.
+
+3. **Top Themes** — Most discussed topics, companies, sectors across ALL posts. Group by theme and cite @usernames and post titles.
+
+4. **Consensus Views** — What most of the subreddit agrees on. Back each point with multiple @usernames from different posts.
+
+5. **Contrarian / Overlooked Insights** — Minority opinions, unpopular but well-argued takes, facts most users miss. Cite @usernames.
+
+6. **Best User Takes** — Rank the 3-5 most insightful individual comments across all posts. Format:
+   > "@username" in "Post Title": Their argument in 1 sentence. Why it stands out.
+
+7. **Risk Warnings** — Hype trains, unsubstantiated claims, regulatory risks flagged by users.
+
+8. **Actionable Insights** — Concrete next steps for an investor based on this analysis.
+
+9. **Posts Covered** — List every post using EXACT markdown links with the URLs from the input.
+   Format: 1. [**Post Title**](url) by u/author — Score: X, Comments: Y"""

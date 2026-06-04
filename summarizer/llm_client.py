@@ -97,3 +97,46 @@ def generate_final_report(subreddit, time_filter, analyses, posts_index=None, mo
         model=model,
         max_tokens=3000,
     )
+
+def generate_complete_report(posts, subreddit, time_filter, model=None):
+    from .prompts import COMPLETE_REPORT_SYSTEM, COMPLETE_REPORT_USER
+
+    MAX_COMMENT_CHARS = 1000
+
+    post_blocks = []
+    for i, p in enumerate(posts, 1):
+        comments_lines = []
+        for c in p.get("comments", []):
+            body = c.get("body", "")
+            if len(body) > MAX_COMMENT_CHARS:
+                body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
+            comments_lines.append(
+                f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
+            )
+        comments_text = "\n".join(comments_lines) or "No comments available."
+
+        post_block = f"""### Post {i}: {p['title']}
+**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}
+**URL:** {p.get('permalink', 'N/A')}
+
+**Content:**
+{p.get('selftext', '') or 'No text content.'}
+
+**Top Comments:**
+{comments_text}"""
+        post_blocks.append(post_block)
+
+    posts_section = "\n\n".join(post_blocks)
+
+    return _call_llm(
+        messages=[
+            {"role": "system", "content": COMPLETE_REPORT_SYSTEM},
+            {"role": "user", "content": COMPLETE_REPORT_USER.format(
+                subreddit=subreddit,
+                time_filter=time_filter,
+                posts_section=posts_section,
+            )},
+        ],
+        model=model,
+        max_tokens=262144,
+    )

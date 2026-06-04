@@ -7,7 +7,7 @@ import json
 sys.path.insert(0, ".")
 
 from fetcher.reddit_client import fetch_posts_with_comments
-from summarizer.llm_client import summarize_post, generate_final_report
+from summarizer.llm_client import generate_complete_report
 from utils import save_report, load_memory, save_memory
 
 SUBREDDIT = "IndianStreetBets"
@@ -30,16 +30,8 @@ if not posts:
     print("   ⚠️  No posts fetched. Check subreddit name or time range.")
     sys.exit(1)
 
-print("\n2. Summarizing each post with LLM...")
-analyses = []
-for i, post in enumerate(posts):
-    print(f"   [{i+1}/{len(posts)}] Summarizing: {post['title'][:50]}...")
-    summary = summarize_post(post, model=MODEL)
-    analyses.append({"id": post["id"], "title": post["title"], "summary": summary})
-    print(f"       ✅ Done ({len(summary)} chars)")
-
-print("\n3. Generating final report...")
-report = generate_final_report(SUBREDDIT, TIME_FILTER, analyses, model=MODEL)
+print("\n2. Generating complete report (single LLM call)...")
+report = generate_complete_report(posts, SUBREDDIT, TIME_FILTER, model=MODEL)
 print(f"   ✅ Report generated ({len(report)} chars)")
 
 print("\n4. Saving report...")
@@ -48,19 +40,16 @@ print(f"   ✅ Saved to {filepath}")
 
 print("\n5. Updating memory...")
 memory = load_memory()
-seen_ids = set(memory["seen_posts"])
-seen_ids.update(a["id"] for a in analyses)
-memory["seen_posts"] = list(seen_ids)
 memory["run_log"].append({
     "subreddit": SUBREDDIT,
     "period": TIME_FILTER,
     "date": __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"),
     "file": filepath,
-    "posts_analyzed": len(analyses),
+    "posts_analyzed": len(posts),
     "model": MODEL,
 })
 save_memory(memory)
-print(f"   ✅ Memory updated ({len(seen_ids)} total seen posts)")
+print(f"   ✅ Memory updated ({len(posts)} posts)")
 
 print("\n6. Validating report content...")
 required_sections = [

@@ -1,11 +1,11 @@
 import os
 from datetime import datetime
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import streamlit as st
+import streamlit.components.v1 as components
 
 from fetcher.reddit_client import fetch_posts_with_comments
-from summarizer.llm_client import summarize_post, generate_final_report, DEFAULT_MODEL
-from utils import load_memory, save_memory, save_report, get_cached_summary, set_cached_summary, clear_cache
+from summarizer.llm_client import DEFAULT_MODEL, generate_complete_report
+from utils import load_memory, save_memory, save_report
 
 st.set_page_config(page_title="Reddit Investor Summary", layout="wide")
 
@@ -51,9 +51,6 @@ with st.sidebar:
     ttl_days = st.slider("Cache TTL", 1, 30, key="ttl_days")
     run_btn = st.button("Run Analysis", type="primary", use_container_width=True)
     st.divider()
-    if st.button("🗑 Clear Cache", use_container_width=True):
-        clear_cache()
-        st.rerun()
     st.caption("Need creds?")
     st.markdown("[Reddit App](https://www.reddit.com/prefs/apps) · [OpenRouter](https://openrouter.ai/keys)")
 
@@ -63,13 +60,15 @@ with tab_history:
     mem = load_memory()
     if mem["run_log"]:
         for entry in reversed(mem["run_log"]):
+            is_err = entry.get("error", False)
             cols = st.columns([2, 1, 1, 0.5, 0.5])
-            cols[0].write(f"**r/{entry.get('subreddit', '?')}**")
+            prefix = "❌ " if is_err else ""
+            cols[0].write(f"{prefix}**r/{entry.get('subreddit', '?')}**")
             cols[1].write(entry.get("period", "—"))
             cols[2].write(entry.get("date", "—"))
             fp = entry.get("file", "")
             cols[3].write(f"[📄](/{fp})" if fp else "—")
-            if cols[4].button("↻", key=f"rr_{entry.get('date')}_{entry.get('subreddit')}"):
+            if cols[4].button("↻", key=f"rr_{entry.get('date')}_{entry.get('subreddit')}", disabled=is_err):
                 for k in ("subreddit","time_filter","post_limit","comment_limit","model","ttl_days"):
                     if k in entry:
                         st.session_state[k] = entry[k]
@@ -101,56 +100,16 @@ if run_btn or st.session_state.pop("auto_run", False):
             st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({len(p['comments'])} comments)")
         status.write(f"✅ Fetched {len(posts)} posts with comments")
 
-        status.write("🧠 Checking cache and summarizing...")
-        analyses = []
-        cache_hits = 0
-        fresh_count = 0
-        summary_placeholders = [st.empty() for _ in posts]
-        for i, p in enumerate(posts):
-            summary_placeholders[i].markdown(f"    {i+1}. {p['title'][:55]:55s} ⏳ checking cache...")
+        status.update(label="🧠 Generating complete report...")
+        status.write("🧠 Calling LLM with all posts + comments...")
 
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            fut_map = {}
-            for i, post in enumerate(posts):
-                cached = get_cached_summary(post["id"], subreddit, ttl_days)
-                if cached:
-                    analyses.append({"id": post["id"], "title": post["title"], "summary": cached})
-                    cache_hits += 1
-                    summary_placeholders[i].markdown(f"    {i+1}. {post['title'][:55]:55s} 📦 cached")
-                else:
-                    summary_placeholders[i].markdown(f"    {i+1}. {post['title'][:55]:55s} 🧠 LLM processing...")
-                    fut = executor.submit(summarize_post, post, model)
-                    fut_map[fut] = (post, i)
-
-            if fut_map:
-                total_fresh = len(fut_map)
-                for future in as_completed(fut_map):
-                    post, idx = fut_map[future]
-                    try:
-                        summary = future.result()
-                        set_cached_summary(post["id"], subreddit, post["title"], summary)
-                        analyses.append({"id": post["id"], "title": post["title"], "summary": summary})
-                        fresh_count += 1
-                        summary_placeholders[idx].markdown(f"    {idx+1}. {post['title'][:55]:55s} ✅ ({len(summary)} chars)")
-                    except Exception as e:
-                        analyses.append({"id": post["id"], "title": post["title"], "summary": f"*Error: {e}*"})
-                        summary_placeholders[idx].markdown(f"    {idx+1}. {post['title'][:55]:55s} ❌ error")
-
-        for ph in summary_placeholders:
-            ph.empty()
-
-        status.write("📊 Generating final report...")
-        posts_index = "\n".join(
-            f"- {p['title']} | {p['permalink']} | u/{p['author']} | score={p['score']} | comments={p['num_comments']}"
-            for p in posts
-        )
+        report = None
         try:
-            report = generate_final_report(subreddit, time_filter, analyses, posts_index, model)
+            report = generate_complete_report(posts, subreddit, time_filter, model)
         except Exception as e:
-            st.error(f"Failed to generate final report: {e}")
-            st.stop()
+            st.error(f"Failed to generate report: {e}")
 
-        filepath = save_report(subreddit, time_filter, report)
+        filepath = save_report(subreddit, time_filter, report or "*LLM call failed*")
 
         run_entry = {
             "subreddit": subreddit,
@@ -161,7 +120,8 @@ if run_btn or st.session_state.pop("auto_run", False):
             "ttl_days": ttl_days,
             "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "file": filepath,
-            "posts_analyzed": len(analyses),
+            "posts_analyzed": len(posts),
+            "error": report is None,
         }
         memory["run_log"].append(run_entry)
         memory["last_params"] = {
@@ -174,10 +134,11 @@ if run_btn or st.session_state.pop("auto_run", False):
         }
         save_memory(memory)
 
-        status.update(label=f"✅ Complete — {len(analyses)} posts analyzed", state="complete", expanded=False)
+        if report is None:
+            status.update(label=f"❌ Report failed — {len(posts)} posts fetched", state="error", expanded=False)
+            st.stop()
 
-        saved = cache_hits * 20
-        st.info(f"📊 **{len(analyses)} posts** — {cache_hits} cached, {fresh_count} fresh ⏱ Saved ~{saved}s")
+        status.update(label=f"✅ Complete — {len(posts)} posts analyzed", state="complete", expanded=False)
 
         st.markdown(report)
         with open(filepath) as f:
@@ -188,3 +149,23 @@ if run_btn or st.session_state.pop("auto_run", False):
                 mime="text/markdown",
                 use_container_width=True,
             )
+
+        components.html(f"""
+<script>
+if (Notification.permission === "granted") {{
+    new Notification("Redisum Report Ready", {{
+        body: "r/{subreddit} ({time_filter}) — {len(posts)} posts analyzed",
+        icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
+    }});
+}} else if (Notification.permission !== "denied") {{
+    Notification.requestPermission().then(function(p) {{
+        if (p === "granted") {{
+            new Notification("Redisum Report Ready", {{
+                body: "r/{subreddit} ({time_filter}) — {len(posts)} posts analyzed",
+                icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
+            }});
+        }}
+    }});
+}}
+</script>
+""", height=0)
