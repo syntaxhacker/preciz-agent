@@ -3,9 +3,21 @@ from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
 
-from fetcher.reddit_client import fetch_posts_with_comments
+from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit
 from summarizer.llm_client import DEFAULT_MODEL, generate_complete_report
+from summarizer.model_utils import choose_strategy
 from utils import load_memory, save_memory, save_report
+
+
+def fmt_date(raw):
+    if not raw:
+        return "—"
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%b %d, %Y %H:%M")
+        except ValueError:
+            continue
+    return raw[:16]
 
 st.set_page_config(page_title="Reddit Investor Summary", layout="wide")
 
@@ -40,40 +52,70 @@ st.session_state.setdefault("post_limit", 10)
 st.session_state.setdefault("comment_limit", 10)
 st.session_state.setdefault("model", DEFAULT_MODEL)
 st.session_state.setdefault("ttl_days", 7)
+st.session_state.setdefault("mode", "📊 Top Posts")
+st.session_state.setdefault("query", "")
 
 with st.sidebar:
     st.title("Redisum")
-    subreddit = st.text_input("Subreddit", key="subreddit")
+    mode = st.radio("Mode", ["📊 Top Posts", "🔎 Search", "⚖️ Multi-Sub"], horizontal=True, key="mode")
+    label = "Subreddits (comma-sep)" if mode == "⚖️ Multi-Sub" else "Subreddit"
+    subreddit = st.text_input(label, key="subreddit")
+    if mode == "🔎 Search":
+        query = st.text_input("Query", key="query")
+    else:
+        query = None
     time_filter = st.selectbox("Range", ["1d", "5d", "7d", "30d", "1y", "all"], key="time_filter")
     post_limit = st.slider("Posts", 3, 50, key="post_limit")
     comment_limit = st.slider("Comments", 3, 20, key="comment_limit")
     model = st.text_input("Model", key="model")
     ttl_days = st.slider("Cache TTL", 1, 30, key="ttl_days")
     run_btn = st.button("Run Analysis", type="primary", use_container_width=True)
-    st.divider()
-    st.caption("Need creds?")
-    st.markdown("[Reddit App](https://www.reddit.com/prefs/apps) · [OpenRouter](https://openrouter.ai/keys)")
 
 tab_report, tab_history = st.tabs(["Report", "History"])
 
 with tab_history:
+    st.markdown("""
+    <style>
+        div[data-testid="column"] { gap: 0.3rem !important; }
+        div[data-testid="column"] > div { font-size: 0.8rem !important; }
+        div[data-testid="stPopover"] button { font-size: 0.75rem !important; padding: 0.1rem 0.3rem !important; min-height: 0 !important; }
+        .hist-row .stButton button { font-size: 0.75rem !important; padding: 0.1rem 0.3rem !important; min-height: 0 !important; }
+    </style>
+    """, unsafe_allow_html=True)
     mem = load_memory()
     if mem["run_log"]:
+        last = fmt_date(mem["run_log"][-1].get("date", ""))
+        st.caption(f"Last run: {last} · {len(mem['run_log'])} total")
+        to_del = []
         for entry in reversed(mem["run_log"]):
             is_err = entry.get("error", False)
-            cols = st.columns([2, 1, 1, 0.5, 0.5])
-            prefix = "❌ " if is_err else ""
-            cols[0].write(f"{prefix}**r/{entry.get('subreddit', '?')}**")
-            cols[1].write(entry.get("period", "—"))
-            cols[2].write(entry.get("date", "—"))
             fp = entry.get("file", "")
-            cols[3].write(f"[📄](/{fp})" if fp else "—")
-            if cols[4].button("↻", key=f"rr_{entry.get('date')}_{entry.get('subreddit')}", disabled=is_err):
+            uid = f"{fp}_{entry.get('subreddit', '')}"
+            cols = st.columns([1.8, 0.8, 1.2, 0.6, 0.6, 0.4])
+            prefix = "❌ " if is_err else ""
+            cols[0].markdown(f"{prefix}**r/{entry.get('subreddit', '?')}**")
+            cols[1].markdown(f"`{entry.get('period', '—')}`")
+            cols[2].markdown(f"<span style='font-size:0.72rem'>{fmt_date(entry.get('date', ''))}</span>", unsafe_allow_html=True)
+            with cols[3]:
+                if fp and os.path.exists(fp):
+                    with st.popover("📖"):
+                        with open(fp) as f:
+                            st.markdown(f.read())
+                else:
+                    st.write("—")
+            if cols[4].button("↻", key=f"rr_{uid}", disabled=is_err):
                 for k in ("subreddit","time_filter","post_limit","comment_limit","model","ttl_days"):
                     if k in entry:
                         st.session_state[k] = entry[k]
                 st.session_state["auto_run"] = True
                 st.rerun()
+            if cols[5].button("🗑", key=f"del_{uid}"):
+                to_del.append(entry)
+        if to_del:
+            for d in to_del:
+                mem["run_log"].remove(d)
+            save_memory(mem)
+            st.rerun()
     else:
         st.info("No runs yet.")
 
@@ -84,28 +126,49 @@ if run_btn or st.session_state.pop("auto_run", False):
         st.error("Enter a subreddit name.")
         st.stop()
 
+    if mode == "🔎 Search" and not (query or "").strip():
+        st.error("Enter a search query.")
+        st.stop()
+
     memory = load_memory()
     report_placeholder.empty()
 
     with tab_report:
         status = st.status("Fetching posts...", expanded=True)
-        status.write(f"📥 Fetching {post_limit} posts from r/{subreddit} ({time_filter})...")
-        posts = fetch_posts_with_comments(
-            subreddit_name=subreddit.strip(),
-            time_filter=time_filter,
-            post_limit=post_limit,
-            comment_limit=comment_limit,
-        )
+
+        if mode == "🔎 Search":
+            status.write(f"🔎 Searching '{query}' in r/{subreddit} ({time_filter})...")
+            posts = search_posts(subreddit.strip(), query.strip(), time_filter, post_limit, comment_limit)
+        elif mode == "⚖️ Multi-Sub":
+            status.write(f"📊 Fetching top posts from {subreddit} ({time_filter})...")
+            posts = fetch_multi_subreddit(subreddit, time_filter, post_limit, comment_limit)
+        else:
+            status.write(f"📥 Fetching {post_limit} posts from r/{subreddit} ({time_filter})...")
+            posts = fetch_posts_with_comments(
+                subreddit_name=subreddit.strip(),
+                time_filter=time_filter,
+                post_limit=post_limit,
+                comment_limit=comment_limit,
+            )
         for i, p in enumerate(posts):
             st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({len(p['comments'])} comments)")
         status.write(f"✅ Fetched {len(posts)} posts with comments")
 
+        strat = choose_strategy(posts, model)
+        if strat["mode"] == "one_shot":
+            status.write(f"📊 One-shot (all {len(posts)} posts, ~{strat.get('estimated_tokens', 0):,} tokens)")
+        else:
+            status.write(f"📊 Batch mode ({strat['batches']} rounds of ~{strat['batch_size']} posts, ~{strat.get('estimated_tokens', 0):,} tokens)")
+
         status.update(label="🧠 Generating complete report...")
-        status.write("🧠 Calling LLM with all posts + comments...")
+        status.write("🧠 Calling LLM with posts...")
 
         report = None
         try:
-            report = generate_complete_report(posts, subreddit, time_filter, model)
+            report = generate_complete_report(
+                posts, subreddit.strip(), time_filter, model,
+                mode=mode, query=query, subreddits=subreddit if mode == "⚖️ Multi-Sub" else None,
+            )
         except Exception as e:
             st.error(f"Failed to generate report: {e}")
 

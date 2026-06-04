@@ -71,3 +71,43 @@ def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, commen
                 progress_cb(post["title"], len(post["comments"]))
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
+
+def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
+    reddit = get_reddit()
+    subreddit = reddit.subreddit(subreddit_name)
+    praw_filter = TIME_FILTERS.get(time_filter, "week")
+    posts = []
+    for submission in subreddit.search(query, time_filter=praw_filter, limit=limit):
+        posts.append({
+            "id": submission.id,
+            "title": submission.title,
+            "selftext": submission.selftext[:5000] if submission.selftext else "",
+            "score": submission.score,
+            "num_comments": submission.num_comments,
+            "created_utc": submission.created_utc,
+            "url": submission.url,
+            "permalink": f"https://reddit.com{submission.permalink}",
+            "author": str(submission.author) if submission.author else "[deleted]",
+        })
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
+        for future in as_completed(fut_to_post):
+            fut_to_post[future]["comments"] = future.result()
+    posts.sort(key=lambda p: p["score"], reverse=True)
+    return posts
+
+def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10):
+    names = [s.strip() for s in subreddits_str.split(",") if s.strip()]
+    all_posts = []
+    with ThreadPoolExecutor(max_workers=len(names)) as executor:
+        fut_to_name = {
+            executor.submit(fetch_posts_with_comments, name, time_filter, post_limit, comment_limit): name
+            for name in names
+        }
+        for future in as_completed(fut_to_name):
+            name = fut_to_name[future]
+            for p in future.result():
+                p["subreddit_name"] = name
+                all_posts.append(p)
+    all_posts.sort(key=lambda p: p["score"], reverse=True)
+    return all_posts
