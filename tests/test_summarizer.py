@@ -47,11 +47,13 @@ class TestPrompts:
             analyses="\n\n---\n\n".join(
                 f"### Post: {a['title']}\n{a['summary']}" for a in analyses
             ),
+            posts_index="- Post 1 | https://reddit.com/r/x/comments/1 | u/a | score=10 | comments=2",
         )
         assert "investing" in result
         assert "7d" in result
         assert "Post 1" in result
         assert "Post 2" in result
+        assert "reddit.com" in result
 
 
 class TestLlmClient:

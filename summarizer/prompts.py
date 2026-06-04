@@ -44,6 +44,9 @@ FINAL_REPORT_USER = """Compile the following individual post analyses into a com
 ## Individual Post Analyses
 {analyses}
 
+## Posts With Links
+{posts_index}
+
 ## Report Structure
 1. **Executive Summary** — 3-5 sentence overview: overall sentiment, most notable consensus, and the single best contrarian take.
 
@@ -63,6 +66,6 @@ FINAL_REPORT_USER = """Compile the following individual post analyses into a com
 8. **Actionable Insights** — Concrete next steps for an investor based on this analysis.
 
 ## Posts Covered
-List every post analyzed in this report:
-1. **"Post Title"** by u/author — [link to post] — Score: X, Comments: Y
+List every post analyzed in this report. Use the EXACT markdown link format below with the URLs from the "Posts With Links" section above.
+1. [**Post Title**](url) by u/author — Score: X, Comments: Y
 2. ..."""

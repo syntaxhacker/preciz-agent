@@ -1,38 +1,51 @@
 {
-  "seen_posts": [
-    "1tt7g02",
-    "1tux8up",
-    "1tpufb7",
-    "1tvaj4e",
-    "1tvmos3",
-    "1tqumnv",
-    "1tpzhi5",
-    "1tqicfb",
-    "1tqn1yr",
-    "1ttthhw",
-    "1tv9sb9",
-    "1tsl7o8",
-    "1tv2g0s",
-    "1tvq6e4",
-    "1tv4ans",
-    "1truj5j"
-  ],
+  "ttl_days": 7,
+  "post_cache": {
+    "wallstreetbets": {},
+    "rklb": {},
+    "IndianStreetBets": {}
+  },
   "run_log": [
     {
       "subreddit": "wallstreetbets",
       "period": "5d",
+      "post_limit": 10,
+      "comment_limit": 10,
+      "model": "openrouter/owl-alpha",
+      "ttl_days": 7,
       "date": "2026-06-03 23:41",
       "file": "output/wallstreetbets_5d_2026-06-03_23-41-31.md",
-      "posts_analyzed": 10,
-      "model": "openrouter/owl-alpha"
+      "posts_analyzed": 10
     },
     {
       "subreddit": "wallstreetbets",
       "period": "1d",
+      "post_limit": 10,
+      "comment_limit": 10,
+      "model": "openrouter/owl-alpha",
+      "ttl_days": 7,
       "date": "2026-06-04 00:05",
       "file": "output/wallstreetbets_1d_2026-06-04_00-05-10.md",
-      "posts_analyzed": 6,
-      "model": "openrouter/owl-alpha"
+      "posts_analyzed": 6
+    },
+    {
+      "subreddit": "wallstreetbets",
+      "period": "1d",
+      "post_limit": 10,
+      "comment_limit": 10,
+      "model": "openrouter/owl-alpha",
+      "ttl_days": 7,
+      "date": "2026-06-04 12:03",
+      "file": "output/wallstreetbets_1d_2026-06-04_12-03-00.md",
+      "posts_analyzed": 10
     }
-  ]
+  ],
+  "last_params": {
+    "subreddit": "wallstreetbets",
+    "time_filter": "1d",
+    "post_limit": 10,
+    "comment_limit": 10,
+    "model": "openrouter/owl-alpha",
+    "ttl_days": 7
+  }
 }

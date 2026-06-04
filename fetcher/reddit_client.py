@@ -41,6 +41,7 @@ def fetch_top_posts(subreddit_name, time_filter, limit=10):
             "num_comments": submission.num_comments,
             "created_utc": submission.created_utc,
             "url": submission.url,
+            "permalink": f"https://reddit.com{submission.permalink}",
             "author": str(submission.author) if submission.author else "[deleted]",
         })
     return posts
@@ -59,12 +60,14 @@ def fetch_top_comments(post_id, limit=10):
         })
     return comments
 
-def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10):
+def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10, progress_cb=None):
     posts = fetch_top_posts(subreddit_name, time_filter, limit=post_limit)
     with ThreadPoolExecutor(max_workers=5) as executor:
         fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
         for future in as_completed(fut_to_post):
             post = fut_to_post[future]
             post["comments"] = future.result()
+            if progress_cb:
+                progress_cb(post["title"], len(post["comments"]))
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts

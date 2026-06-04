@@ -66,3 +66,15 @@ class TestRedditClient:
             assert "comments" in p
             assert isinstance(p["comments"], list)
             assert len(p["comments"]) > 0
+
+    def test_fetch_progress_callback(self):
+        titles = []
+        counts = []
+        posts = fetch_posts_with_comments(
+            "wallstreetbets", "1d", post_limit=3, comment_limit=3,
+            progress_cb=lambda t, c: (titles.append(t), counts.append(c)),
+        )
+        assert len(titles) == 3
+        assert len(counts) == 3
+        assert all(isinstance(t, str) and len(t) > 0 for t in titles)
+        assert all(isinstance(c, int) for c in counts)

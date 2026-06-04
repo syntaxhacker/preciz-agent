@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DEFAULT_MODEL = "openrouter/free"
+DEFAULT_MODEL = "openrouter/owl-alpha"
 _MAX_RETRIES = 3
 
 def get_client():
@@ -38,8 +38,11 @@ def _call_llm(messages, model, max_tokens):
                     continue
                 raise RuntimeError(f"OpenRouter error after {_MAX_RETRIES} retries: {err}")
             if not response.choices or response.choices[0].message is None:
-                raise RuntimeError(f"Empty response: {response}")
-            return response.choices[0].message.content
+                raise RuntimeError(f"Empty choices in response: {response}")
+            content = response.choices[0].message.content
+            if content is None:
+                raise RuntimeError(f"Model returned null content (refusal/filter): {response}")
+            return content
         except RateLimitError:
             if attempt < _MAX_RETRIES - 1:
                 time.sleep(2 ** attempt)
@@ -71,18 +74,24 @@ def summarize_post(post_data, model=None):
         max_tokens=1500,
     )
 
-def generate_final_report(subreddit, time_filter, analyses, model=None):
+def generate_final_report(subreddit, time_filter, analyses, posts_index=None, model=None):
     from .prompts import FINAL_REPORT_SYSTEM, FINAL_REPORT_USER
 
     analyses_text = "\n\n---\n\n".join(
         f"### Post: {a['title']}\n{a['summary']}" for a in analyses
     )
 
+    if posts_index is None:
+        posts_index = "\n".join(
+            f"- {a['title']} (no URL)" for a in analyses
+        )
+
     return _call_llm(
         messages=[
             {"role": "system", "content": FINAL_REPORT_SYSTEM},
             {"role": "user", "content": FINAL_REPORT_USER.format(
-                subreddit=subreddit, time_filter=time_filter, analyses=analyses_text,
+                subreddit=subreddit, time_filter=time_filter,
+                analyses=analyses_text, posts_index=posts_index,
             )},
         ],
         model=model,

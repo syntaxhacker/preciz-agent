@@ -4,16 +4,22 @@ sys.path.insert(0, ".")
 
 from utils import load_memory, save_memory, save_report
 
+DEFAULT_MEMORY = {"ttl_days": 7, "post_cache": {}, "run_log": [], "last_params": {}}
+
 class TestMainUtils:
+    def setup_method(self):
+        save_memory(DEFAULT_MEMORY)
+
     def test_load_memory_default(self):
         memory = load_memory()
-        assert "seen_posts" in memory
+        assert "ttl_days" in memory
+        assert "post_cache" in memory
         assert "run_log" in memory
-        assert isinstance(memory["seen_posts"], list)
+        assert isinstance(memory["post_cache"], dict)
         assert isinstance(memory["run_log"], list)
 
     def test_save_and_load_memory(self):
-        test_data = {"seen_posts": ["abc123"], "run_log": [{"subreddit": "test", "date": "now"}]}
+        test_data = {"ttl_days": 7, "post_cache": {}, "run_log": []}
         save_memory(test_data)
         loaded = load_memory()
         assert loaded == test_data
