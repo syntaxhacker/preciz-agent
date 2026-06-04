@@ -75,7 +75,7 @@ class TestSearchNews:
         assert p["num_comments"] == 0
         assert p["url"] == "https://example.com/article1"
         assert p["permalink"] == "https://example.com/article1"
-        assert p["author"] == "google"
+        assert p["author"] == "example.com"
         assert isinstance(p["created_utc"], float)
 
     @patch("fetcher.web_search.requests.get")

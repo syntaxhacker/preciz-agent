@@ -140,6 +140,15 @@ def generate_final_report(subreddit, time_filter, analyses, posts_index=None, mo
 def generate_complete_report(posts, subreddit, time_filter, model=None, mode="top", query=None, subreddits=None):
     from .model_utils import choose_strategy
 
+    mode_map = {
+        "📊 Top Posts": "top",
+        "🔎 Search": "search",
+        "🌐 Web News": "webnews",
+        "🔗 Reddit URLs": "urls",
+        "⚖️ Multi-Sub": "multi",
+    }
+    mode = mode_map.get(mode, mode)
+
     strategy = choose_strategy(posts, model)
 
     if strategy["mode"] == "one_shot":
@@ -149,15 +158,26 @@ def generate_complete_report(posts, subreddit, time_filter, model=None, mode="to
 
 
 def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top", query=None, subreddits=None):
-    from .prompts import COMPLETE_REPORT_SYSTEM, COMPLETE_REPORT_USER, MULTI_REPORT_SYSTEM, MULTI_REPORT_USER
+    from .prompts import (
+        COMPLETE_REPORT_SYSTEM, COMPLETE_REPORT_USER,
+        WEB_NEWS_REPORT_SYSTEM, WEB_NEWS_REPORT_USER,
+        MULTI_REPORT_SYSTEM, MULTI_REPORT_USER,
+    )
 
     MAX_COMMENT_CHARS = 1000
     post_blocks = []
     for i, p in enumerate(posts, 1):
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
         if mode == "webnews":
+            quality = p.get("_full_content", False)
+            badge = "✅ Full Content" if quality else "⚠️ Snippet Only"
+            published = p.get("published", p.get("created_utc", ""))
+            if isinstance(published, (int, float)):
+                from datetime import datetime
+                published = datetime.fromtimestamp(published).strftime("%Y-%m-%d")
             post_block = f"""### {i}. {p['title']}
-**Source:** {p.get('author', 'news')} | **URL:** {p.get('permalink', 'N/A')}
+**Source:** {p.get('author', 'news')} | **Published:** {published} | **Quality:** {badge}
+**URL:** {p.get('permalink', 'N/A')}
 
 **Content:**
 {p.get('selftext', '') or 'No content available.'}"""
@@ -184,7 +204,7 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
 
     posts_section = "\n\n".join(post_blocks)
 
-    if mode == "search" and query:
+    if mode in ("search", "urls") and query:
         header = f"🔍 '{query}' in r/{subreddit}"
     elif mode == "webnews" and query:
         header = f"🌐 Web News: {query}"
@@ -194,10 +214,21 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
     else:
         header = f"r/{subreddit}"
 
-    if mode == "multi":
+    if mode == "webnews":
+        sys_prompt = WEB_NEWS_REPORT_SYSTEM
+        user_prompt = WEB_NEWS_REPORT_USER.format(
+            query=query or subreddit, time_filter=time_filter, posts_section=posts_section,
+        )
+    elif mode == "multi":
         sys_prompt = MULTI_REPORT_SYSTEM
         user_prompt = MULTI_REPORT_USER.format(
             subreddits_header=header, time_filter=time_filter, posts_section=posts_section,
+        )
+    elif mode == "urls":
+        from .prompts import GENERIC_REPORT_SYSTEM, GENERIC_REPORT_USER
+        sys_prompt = GENERIC_REPORT_SYSTEM
+        user_prompt = GENERIC_REPORT_USER.format(
+            subreddit=header, time_filter=time_filter, posts_section=posts_section,
         )
     else:
         sys_prompt = COMPLETE_REPORT_SYSTEM
@@ -215,7 +246,9 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
 def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", query=None, subreddits=None):
     from .prompts import (
         BATCH_SUMMARIZE_SYSTEM, BATCH_SUMMARIZE_USER,
+        BATCH_SUMMARIZE_NEWS_SYSTEM, BATCH_SUMMARIZE_NEWS_USER,
         BATCH_SYNTHESIS_SYSTEM, BATCH_SYNTHESIS_USER,
+        BATCH_SYNTHESIS_NEWS_SYSTEM, BATCH_SYNTHESIS_NEWS_USER,
     )
     batch_size = strategy["batch_size"]
     all_summaries = []
@@ -224,10 +257,12 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
         batch = posts[start:start + batch_size]
         post_blocks = _format_post_blocks(batch, mode=mode, subreddit=subreddit)
         posts_section = "\n\n".join(post_blocks)
+        batch_sys = BATCH_SUMMARIZE_NEWS_SYSTEM if mode == "webnews" else BATCH_SUMMARIZE_SYSTEM
+        batch_user = BATCH_SUMMARIZE_NEWS_USER if mode == "webnews" else BATCH_SUMMARIZE_USER
         result = _call_llm_json(
             messages=[
-                {"role": "system", "content": BATCH_SUMMARIZE_SYSTEM},
-                {"role": "user", "content": BATCH_SUMMARIZE_USER.format(
+                {"role": "system", "content": batch_sys},
+                {"role": "user", "content": batch_user.format(
                     posts_section=posts_section,
                 )},
             ],
@@ -237,7 +272,7 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
 
     all_summaries_text = json.dumps(all_summaries, indent=2)
 
-    if mode == "search" and query:
+    if mode in ("search", "urls") and query:
         header = f"🔍 '{query}' in r/{subreddit}"
     elif mode == "webnews" and query:
         header = f"🌐 Web News: {query}"
@@ -247,11 +282,23 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
     else:
         header = f"r/{subreddit}"
 
-    if mode == "multi":
+    if mode == "webnews":
+        synthesis_sys = BATCH_SYNTHESIS_NEWS_SYSTEM
+        synthesis_user = BATCH_SYNTHESIS_NEWS_USER.format(
+            query=query or subreddit, time_filter=time_filter,
+            all_summaries=all_summaries_text,
+        )
+    elif mode == "multi":
         from .prompts import MULTI_REPORT_SYSTEM, MULTI_REPORT_USER
         synthesis_sys = MULTI_REPORT_SYSTEM
         synthesis_user = MULTI_REPORT_USER.format(
             subreddits_header=header, time_filter=time_filter, posts_section=all_summaries_text,
+        )
+    elif mode == "urls":
+        from .prompts import GENERIC_REPORT_SYSTEM, GENERIC_REPORT_USER
+        synthesis_sys = GENERIC_REPORT_SYSTEM
+        synthesis_user = GENERIC_REPORT_USER.format(
+            subreddit=header, time_filter=time_filter, posts_section=all_summaries_text,
         )
     else:
         synthesis_sys = BATCH_SYNTHESIS_SYSTEM
@@ -273,8 +320,15 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
     for i, p in enumerate(posts, 1):
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
         if mode == "webnews":
+            quality = p.get("_full_content", False)
+            badge = "✅ Full Content" if quality else "⚠️ Snippet Only"
+            published = p.get("published", p.get("created_utc", ""))
+            if isinstance(published, (int, float)):
+                from datetime import datetime
+                published = datetime.fromtimestamp(published).strftime("%Y-%m-%d")
             blocks.append(f"""### {i}. {p['title']}
-**Source:** {p.get('author', 'news')} | **URL:** {p.get('permalink', 'N/A')}
+**Source:** {p.get('author', 'news')} | **Published:** {published} | **Quality:** {badge}
+**URL:** {p.get('permalink', 'N/A')}
 
 **Content:**
 {p.get('selftext', '') or 'No content available.'}""")

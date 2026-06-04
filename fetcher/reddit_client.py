@@ -96,6 +96,48 @@ def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
+def fetch_posts_by_urls(urls, comment_limit=10):
+    reddit = get_reddit()
+    import re
+    posts = []
+    for url in urls:
+        url = url.strip()
+        if not url:
+            continue
+        match = re.search(r'/comments/([a-z0-9]+)/', url)
+        if not match:
+            continue
+        try:
+            submission = reddit.submission(id=match.group(1))
+            submission.comment_limit = comment_limit
+            _ = submission.title  # force fetch
+            comments = []
+            for c in submission.comments.list()[:comment_limit]:
+                if hasattr(c, "body"):
+                    comments.append({
+                        "id": c.id,
+                        "body": c.body[:2000],
+                        "score": c.score,
+                        "author": str(c.author) if c.author else "[deleted]",
+                    })
+            posts.append({
+                "id": submission.id,
+                "title": submission.title,
+                "selftext": submission.selftext[:5000] if submission.selftext else "",
+                "score": submission.score,
+                "num_comments": submission.num_comments,
+                "created_utc": submission.created_utc,
+                "url": submission.url,
+                "permalink": f"https://reddit.com{submission.permalink}",
+                "author": str(submission.author) if submission.author else "[deleted]",
+                "comments": comments,
+            })
+        except Exception as e:
+            print(f"Failed to fetch {url}: {e}")
+    posts.sort(key=lambda p: p["score"], reverse=True)
+    return posts
+
+
 def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10):
     names = [s.strip() for s in subreddits_str.split(",") if s.strip()]
     all_posts = []

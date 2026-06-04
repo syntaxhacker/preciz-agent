@@ -1,8 +1,16 @@
 import os
 import requests
 from datetime import datetime
+from urllib.parse import urlparse
 
 SEARXNG_URL = os.getenv("SEARXNG_URL", "http://localhost:4000")
+
+
+def _extract_domain(url):
+    try:
+        return urlparse(url).hostname or "unknown"
+    except Exception:
+        return "unknown"
 
 
 def search_news(query, limit=10, searxng_url=None):
@@ -29,16 +37,17 @@ def search_news(query, limit=10, searxng_url=None):
     posts = []
     for item in results[:limit]:
         published = item.get("publishedDate", "")
+        article_url = item.get("url", "")
         posts.append({
-            "id": item.get("url", str(hash(item.get("title", "")))),
+            "id": article_url or str(hash(item.get("title", ""))),
             "title": item.get("title", "Untitled"),
             "selftext": item.get("content", ""),
             "score": 0,
             "num_comments": 0,
             "created_utc": _parse_date(published),
-            "url": item.get("url", ""),
-            "permalink": item.get("url", ""),
-            "author": item.get("engine", "news"),
+            "url": article_url,
+            "permalink": article_url,
+            "author": _extract_domain(article_url),
         })
     return posts
 

@@ -4,7 +4,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 import requests as _req
 
-from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit
+from fetcher.reddit_client import fetch_posts_with_comments, search_posts, fetch_multi_subreddit, fetch_posts_by_urls
 from fetcher.web_search import search_news
 from fetcher.article_extractor import fetch_article_content
 from summarizer.llm_client import DEFAULT_MODEL, generate_complete_report
@@ -58,13 +58,18 @@ st.session_state.setdefault("ttl_days", 7)
 st.session_state.setdefault("mode", "📊 Top Posts")
 st.session_state.setdefault("query", "")
 st.session_state.setdefault("fetch_full", False)
+st.session_state.setdefault("urls", "")
 
 with st.sidebar:
     st.title("Redisum")
-    mode = st.radio("Mode", ["📊 Top Posts", "🔎 Search", "🌐 Web News", "⚖️ Multi-Sub"], horizontal=True, key="mode")
+    mode = st.radio("Mode", ["📊 Top Posts", "🔎 Search", "🌐 Web News", "🔗 Reddit URLs", "⚖️ Multi-Sub"], horizontal=True, key="mode")
     if mode == "🌐 Web News":
         subreddit = st.text_input("Subreddit (optional)", key="subreddit", value="")
         query = st.text_input("Query", key="query", value="")
+    elif mode == "🔗 Reddit URLs":
+        urls_input = st.text_area("Reddit post URLs (one per line)", key="urls", height=120)
+        subreddit = "Custom URLs"
+        query = None
     else:
         label = "Subreddits (comma-sep)" if mode == "⚖️ Multi-Sub" else "Subreddit"
         subreddit = st.text_input(label, key="subreddit")
@@ -141,11 +146,16 @@ with tab_history:
 report_placeholder = tab_report.empty()
 
 if run_btn or st.session_state.pop("auto_run", False):
-    if mode != "🌐 Web News" and not subreddit.strip():
+    if mode not in ("🌐 Web News", "🔗 Reddit URLs") and not subreddit.strip():
         st.error("Enter a subreddit name.")
         st.stop()
 
-    if mode in ("🔎 Search", "🌐 Web News") and not (query or "").strip():
+    if mode == "🔗 Reddit URLs":
+        urls = [u.strip() for u in st.session_state.get("urls", "").split("\n") if u.strip()]
+        if not urls:
+            st.error("Enter at least one Reddit post URL.")
+            st.stop()
+    elif mode in ("🔎 Search", "🌐 Web News") and not (query or "").strip():
         st.error("Enter a search query.")
         st.stop()
 
@@ -162,6 +172,9 @@ if run_btn or st.session_state.pop("auto_run", False):
             except Exception as e:
                 st.error(f"SearXNG error: {e}. Make sure SearXNG is running (default: http://localhost:4000)")
                 st.stop()
+        elif mode == "🔗 Reddit URLs":
+            status.write(f"🔗 Fetching {len(urls)} Reddit posts...")
+            posts = fetch_posts_by_urls(urls, comment_limit=comment_limit)
         elif mode == "🔎 Search":
             status.write(f"🔎 Searching '{query}' in r/{subreddit} ({time_filter})...")
             posts = search_posts(subreddit.strip(), query.strip(), time_filter, post_limit, comment_limit)
@@ -176,26 +189,37 @@ if run_btn or st.session_state.pop("auto_run", False):
                 post_limit=post_limit,
                 comment_limit=comment_limit,
             )
-        for i, p in enumerate(posts):
-            n = len(p.get("comments", []))
-            st.caption(f"    {i+1}. {p['title'][:55]:55s} ✅ ({f'{n} comments' if n else 'news'})")
-        status.write(f"✅ Fetched {len(posts)} {'news articles' if mode == '🌐 Web News' else 'posts'}")
+        if mode == "🌐 Web News":
+            st.caption(f"🌐 {len(posts)} news articles")
+            status.write(f"✅ Fetched {len(posts)} news articles")
+        else:
+            for i, p in enumerate(posts):
+                n = len(p.get("comments", []))
+                st.caption(f"    {i+1}. {p['title']} ✅ ({n} comments)")
+            status.write(f"✅ Fetched {len(posts)} posts")
 
         if mode == "🌐 Web News" and st.session_state.get("fetch_full", False):
             status.write("📄 Fetching full article content...")
             total_snippets = sum(len(p.get("selftext", "")) for p in posts)
+            bar = st.progress(0, text="")
+            success = 0
+            n = len(posts)
             for i, p in enumerate(posts):
                 url = p.get("url") or p.get("permalink", "")
-                if not url:
-                    continue
-                article = fetch_article_content(url)
-                if article.get("content"):
-                    p["selftext"] = article["content"]
-                    p["_full_content"] = True
-                    p["_title_from_scrape"] = article.get("title", "")
-                st.caption(f"      {i+1}. {'✅' if article.get('content') else '⚠️'} {len(p['selftext'])} chars")
+                if url:
+                    article = fetch_article_content(url)
+                    if article.get("content"):
+                        p["selftext"] = article["content"]
+                        p["_full_content"] = True
+                        p["_title_from_scrape"] = article.get("title", "")
+                        success += 1
+                pct = (i + 1) / n
+                blocks = "█" * (i + 1) + "░" * (n - i - 1)
+                bar.progress(pct, text=f"[{blocks}] {i+1}/{n} — {p['title'][:80]}")
             total_full = sum(len(p.get("selftext", "")) for p in posts)
-            status.write(f"📄 Full content: {total_snippets:,} → {total_full:,} chars ({'+' if total_full >= total_snippets else ''}{total_full - total_snippets:,})")
+            diff = total_full - total_snippets
+            bar.empty()
+            status.write(f"📄 ✅ Full: {success}, ⚠️ Snippet: {n-success}  ({'+' if diff >= 0 else ''}{diff:,} chars)")
 
         strat = choose_strategy(posts, model)
         if strat["mode"] == "one_shot":
@@ -209,7 +233,7 @@ if run_btn or st.session_state.pop("auto_run", False):
         report = None
         try:
             report = generate_complete_report(
-                posts, (subreddit or "").strip() or ("Web News" if mode == "🌐 Web News" else ""),
+                posts, (subreddit or "").strip() or ("Web News" if mode == "🌐 Web News" else "Custom URLs"),
                 time_filter, model,
                 mode=mode, query=query,
                 subreddits=subreddit if mode == "⚖️ Multi-Sub" else None,
@@ -258,19 +282,20 @@ if run_btn or st.session_state.pop("auto_run", False):
                 use_container_width=True,
             )
 
-        label = query if mode == "🌐 Web News" else f"r/{subreddit}"
+        label = query if mode in ("🌐 Web News", "🔎 Search") else (f"{len(urls)} URLs" if mode == "🔗 Reddit URLs" else f"r/{subreddit}")
+        body_type = "URLs" if mode == "🔗 Reddit URLs" else ("articles" if mode == "🌐 Web News" else "posts")
         components.html(f"""
 <script>
 if (Notification.permission === "granted") {{
     new Notification("Redisum Report Ready", {{
-        body: "{label} ({time_filter}) — {len(posts)} {'articles' if mode == '🌐 Web News' else 'posts'}",
+        body: "{label} ({time_filter}) — {len(posts)} {body_type}",
         icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
     }});
 }} else if (Notification.permission !== "denied") {{
     Notification.requestPermission().then(function(p) {{
         if (p === "granted") {{
             new Notification("Redisum Report Ready", {{
-                body: "{label} ({time_filter}) — {len(posts)} {'articles' if mode == '🌐 Web News' else 'posts'}",
+                body: "{label} ({time_filter}) — {len(posts)} {body_type}",
                 icon: "https://www.redditstatic.com/desktop2x/img/favicon/favicon-96x96.png"
             }});
         }}
