@@ -102,7 +102,7 @@ class TestSearchNews:
         assert SEARXNG_URL.rstrip("/") + "/search" in called_url
 
     @patch("fetcher.web_search.requests.get")
-    def test_search_news_params(self, mock_get):
+    def test_search_news_params_and_headers(self, mock_get):
         mock_get.return_value = MagicMock(status_code=200)
         mock_get.return_value.json.return_value = self.MOCK_RESPONSE
         search_news("interest rates")
@@ -112,6 +112,9 @@ class TestSearchNews:
         assert params["format"] == "json"
         assert params["categories"] == "news"
         assert params["language"] == "en-US"
+        headers = kwargs["headers"]
+        assert "X-Forwarded-For" in headers
+        assert "User-Agent" in headers
 
     @patch("fetcher.web_search.requests.get")
     def test_search_news_error_raises(self, mock_get):

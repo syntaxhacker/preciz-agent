@@ -14,8 +14,12 @@ def search_news(query, limit=10, searxng_url=None):
         "language": "en-US",
         "pageno": 1,
     }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Redisum/1.0",
+        "X-Forwarded-For": "127.0.0.1",
+    }
     try:
-        resp = requests.get(url, params=params, timeout=15)
+        resp = requests.get(url, params=params, headers=headers, timeout=15)
         resp.raise_for_status()
         data = resp.json()
     except Exception as e:
