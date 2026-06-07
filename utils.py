@@ -1,14 +1,15 @@
 import os
 import json
-from datetime import datetime, timedelta
+import tempfile
 
-MEMORY_PATH = "memory/memory.json"
-OUTPUT_DIR = "output"
+
+_BASE = os.path.dirname(os.path.abspath(__file__))
+MEMORY_PATH = os.path.join(_BASE, "memory", "memory.json")
 
 def load_memory():
-    os.makedirs("memory", exist_ok=True)
+    os.makedirs(os.path.dirname(MEMORY_PATH), exist_ok=True)
     if not os.path.exists(MEMORY_PATH):
-        return {"ttl_days": 7, "post_cache": {}, "run_log": [], "model_cache": {}}
+        return {"ttl_days": 7, "model_cache": {}}
     with open(MEMORY_PATH) as f:
         return json.load(f)
 
@@ -16,35 +17,93 @@ def save_memory(memory):
     with open(MEMORY_PATH, "w") as f:
         json.dump(memory, f, indent=2)
 
-def save_report(subreddit, time_filter, content):
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    date_str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    filename = f"{OUTPUT_DIR}/{subreddit}_{time_filter}_{date_str}.md"
-    with open(filename, "w") as f:
-        f.write(content)
-    return filename
+SESSIONS_DIR = os.path.join(_BASE, "sessions")
 
-def get_cached_summary(post_id, subreddit, ttl_days):
-    memory = load_memory()
+def save_session(session):
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    path = os.path.join(SESSIONS_DIR, f"{session['id']}.json")
+    fd, tmp = tempfile.mkstemp(dir=SESSIONS_DIR, suffix=".json")
     try:
-        entry = memory["post_cache"][subreddit][post_id]
-        cached_at = datetime.fromisoformat(entry["cached_at"])
-        if (datetime.now() - cached_at).days < ttl_days:
-            return entry["summary"]
-    except (KeyError, TypeError, ValueError):
-        pass
-    return None
+        with os.fdopen(fd, "w") as f:
+            json.dump(session, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
 
-def set_cached_summary(post_id, subreddit, title, summary):
-    memory = load_memory()
-    memory["post_cache"].setdefault(subreddit, {})[post_id] = {
-        "title": title,
-        "summary": summary,
-        "cached_at": datetime.now().isoformat()
-    }
-    save_memory(memory)
+def load_session(session_id):
+    path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f)
 
-def clear_cache():
-    memory = load_memory()
-    memory["post_cache"] = {}
-    save_memory(memory)
+def list_sessions():
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    sessions = []
+    for fname in os.listdir(SESSIONS_DIR):
+        if fname.endswith(".json"):
+            try:
+                with open(os.path.join(SESSIONS_DIR, fname)) as f:
+                    s = json.load(f)
+                    sessions.append({
+                        "id": s["id"],
+                        "title": s.get("title", "Untitled"),
+                        "created": s.get("created", ""),
+                        "updated": s.get("updated", ""),
+                    })
+            except (json.JSONDecodeError, KeyError):
+                continue
+    sessions.sort(key=lambda x: x.get("updated", ""), reverse=True)
+    return sessions
+
+def delete_session(session_id):
+    path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
+    if os.path.exists(path):
+        os.remove(path)
+
+ROUTINES_DIR = os.path.join(_BASE, "routines")
+
+def save_routine(routine):
+    os.makedirs(ROUTINES_DIR, exist_ok=True)
+    path = os.path.join(ROUTINES_DIR, f"{routine['id']}.json")
+    fd, tmp = tempfile.mkstemp(dir=ROUTINES_DIR, suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(routine, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
+
+def load_routine(routine_id):
+    path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f)
+
+def list_routines():
+    os.makedirs(ROUTINES_DIR, exist_ok=True)
+    routines = []
+    for fname in os.listdir(ROUTINES_DIR):
+        if fname.endswith(".json"):
+            try:
+                with open(os.path.join(ROUTINES_DIR, fname)) as f:
+                    r = json.load(f)
+                    routines.append(r)
+            except (json.JSONDecodeError, KeyError):
+                continue
+    routines.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return routines
+
+def delete_routine(routine_id):
+    path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
+    if os.path.exists(path):
+        os.remove(path)

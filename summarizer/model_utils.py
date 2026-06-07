@@ -75,6 +75,49 @@ def estimate_input_tokens(posts):
     return total_chars // 4
 
 
+_FREE_MODELS_CACHE = []
+
+def get_free_models(force_refresh=False):
+    global _FREE_MODELS_CACHE
+    if _FREE_MODELS_CACHE and not force_refresh:
+        return _FREE_MODELS_CACHE
+
+    memory = load_memory()
+    cached = memory.get("free_models")
+    cached_at = memory.get("free_models_cached_at")
+
+    if cached and cached_at and not force_refresh:
+        try:
+            age = (datetime.now() - datetime.fromisoformat(cached_at)).total_seconds()
+            ttl = memory.get("ttl_days", 7) * 86400
+            if age < ttl:
+                _FREE_MODELS_CACHE = cached
+                return cached
+        except Exception:
+            pass
+
+    try:
+        resp = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
+        resp.raise_for_status()
+        data = resp.json().get("data", [])
+        free = [
+            m for m in data
+            if m.get("pricing", {}).get("prompt") == "0"
+            and m.get("pricing", {}).get("completion") == "0"
+        ]
+        models = sorted(
+            ({"id": m["id"], "name": m.get("name", m["id"]), "context": m.get("context_length", 0)} for m in free),
+            key=lambda x: x["id"],
+        )
+        memory["free_models"] = models
+        memory["free_models_cached_at"] = datetime.now().isoformat()
+        save_memory(memory)
+        _FREE_MODELS_CACHE = models
+        return models
+    except Exception:
+        return cached or []
+
+
 def choose_strategy(posts, model, threshold=0.5):
     if not posts:
         return {"mode": "one_shot", "max_tokens": 4000}

@@ -1,15 +1,43 @@
 import json
 import os
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from openai import OpenAI
 from openai import RateLimitError
 from dotenv import load_dotenv
+from dataclasses import dataclass
+from typing import Generator, Union
 
 load_dotenv()
 
 DEFAULT_MODEL = "openrouter/owl-alpha"
 _MAX_RETRIES = 3
 
+# Fetch limits
+FETCH_COMMENT_LIMIT = 30
+FETCH_POST_LIMIT = 20
+FETCH_WEB_LIMIT = 10
+FETCH_MULTI_POST_LIMIT = 10
+FETCH_MULTI_COMMENT_LIMIT = 20
+
+# Formatting caps
+FORMAT_COMMENTS_PER_POST = 20
+FORMAT_COMMENT_BODY_CAP = 1500
+FORMAT_SELFTEXT_CAP = 4000
+FORMAT_TOTAL_CAP = 30000
+
+# Agent context
+TOOL_RESULT_CONTEXT_CAP = 6000
+
+MAX_ROUNDS = 12
+AGENT_MAX_TOKENS = 4000
+
+
+@dataclass
+class StreamChunk:
+    """A chunk of streaming text from the LLM."""
+    text: str
 def get_client():
     api_key = os.getenv("OPENROUTER_API_KEY")
     if not api_key:
@@ -55,6 +83,39 @@ def _call_llm(messages, model, max_tokens):
     raise RuntimeError("Max retries exceeded")
 
 
+def _call_llm_stream(messages, model, max_tokens):
+    """Generator: yields text chunks from a streaming LLM call."""
+    client = get_client()
+    model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
+    for attempt in range(_MAX_RETRIES):
+        try:
+            response = client.chat.completions.create(
+                model=model, messages=messages, temperature=0.3,
+                max_tokens=max_tokens, stream=True,
+            )
+            for chunk in response:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta and delta.content:
+                    yield delta.content
+            return
+        except RateLimitError:
+            if attempt < _MAX_RETRIES - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise
+    raise RuntimeError("Max retries exceeded")
+
+
+def _stream_and_buffer(messages, model, max_tokens):
+    """Call LLM with streaming, buffer all chunks, return (full_text, chunks)."""
+    chunks = []
+    for chunk in _call_llm_stream(messages, model, max_tokens):
+        chunks.append(chunk)
+    return "".join(chunks), chunks
+
+
 def _call_llm_json(messages, model):
     client = get_client()
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
@@ -89,53 +150,448 @@ def _call_llm_json(messages, model):
     raise RuntimeError("Max retries exceeded")
 
 
-def summarize_post(post_data, model=None):
-    from .prompts import POST_SUMMARY_SYSTEM, POST_SUMMARY_USER
+@dataclass
+class ToolEvent:
+    tool: str
+    input: str
+    result: str
 
-    comments_text = "\n".join(
-        f"- {c['author']} (+{c['score']}): {c['body']}"
-        for c in post_data.get("comments", [])
-    ) or "No comments available."
+@dataclass
+class FinalResponse:
+    text: str
 
+
+def execute_tool(tool_name: str, tool_input: str) -> str:
+    from fetcher.reddit_client import (
+        fetch_posts_with_comments, search_posts, search_all_reddit,
+        fetch_multi_subreddit, fetch_posts_by_urls,
+    )
+    from fetcher.web_search import search_news
+    from fetcher.article_extractor import fetch_article_content, fetch_articles
+
+    if tool_name == "web_search":
+        results = search_news(tool_input, limit=FETCH_WEB_LIMIT)
+        search_text = _format_tool_results(results, "web")
+
+        # Auto-fetch articles from search result URLs (deterministic, no LLM prompt needed)
+        from fetcher.article_extractor import fetch_articles as _batch_fetch
+        urls = list(dict.fromkeys(r.get("url", "") for r in results if r.get("url")))[:3]
+        if urls:
+            try:
+                articles = _batch_fetch(urls)
+                blocks = []
+                for a in articles:
+                    title = a.get("title", "")
+                    content = a.get("content", "")[:2000]
+                    method = a.get("method", "unknown")
+                    url = a.get("url", "")
+                    error = a.get("error")
+                    clen = len(content)
+                    if (error and not content) or method == "none":
+                        blocks.append(f"❌ **{url}** — {error}")
+                    else:
+                        blocks.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {clen} chars)")
+                articles_text = "\n\n---\n\n".join(blocks)
+                combined = f"{search_text}\n\n---\n\n## Fetched Articles\n\n{articles_text}"
+                return combined[:FORMAT_TOTAL_CAP]
+            except Exception:
+                pass
+        return search_text
+
+    elif tool_name == "reddit_top":
+        parts = tool_input.split(":")
+        sub = parts[0].strip()
+        tf = parts[1].strip() if len(parts) > 1 else "7d"
+        listing = parts[2].strip() if len(parts) > 2 else "top"
+        posts = fetch_posts_with_comments(sub, tf, post_limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, listing=listing)
+        return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "reddit_search":
+        parts = tool_input.split(":", 1)
+        sub = parts[0].strip()
+        query = parts[1].strip() if len(parts) > 1 else ""
+        if not sub:
+            posts = search_all_reddit(query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT)
+        else:
+            posts = search_posts(sub, query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT)
+        return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "multi_reddit":
+        parts = tool_input.split(":")
+        subs = parts[0].strip()
+        tf = parts[1].strip() if len(parts) > 1 else "7d"
+        listing = parts[2].strip() if len(parts) > 2 else "top"
+        posts = fetch_multi_subreddit(subs, tf, post_limit=FETCH_MULTI_POST_LIMIT, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing)
+        return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "reddit_urls":
+        urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
+        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT)
+        return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "fetch_article":
+        article = fetch_article_content(tool_input.strip())
+        content = article.get("content", "")
+        title = article.get("title", "")
+        method = article.get("method", "unknown")
+        error = article.get("error")
+        clen = len(content)
+        if (error and not content) or (method == "none"):
+            return f"❌ **Failed to fetch**: `{tool_input.strip()}` — {error}"
+        return f"# {title}\n\n{content}\n\n(Extraction method: {method}, {clen} chars)"
+
+    elif tool_name == "fetch_articles":
+        urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
+        articles = fetch_articles(urls)
+        parts = []
+        for a in articles:
+            title = a.get("title", "")
+            content = a.get("content", "")[:2000]
+            method = a.get("method", "unknown")
+            url = a.get("url", "")
+            error = a.get("error")
+            clen = len(content)
+            if (error and not content) or (method == "none"):
+                parts.append(f"❌ **{url}** — {error}")
+            else:
+                parts.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {clen} chars)")
+        return "\n\n---\n\n".join(parts) or "No articles could be fetched."
+
+    elif tool_name == "generate_report":
+        params = json.loads(tool_input)
+        return _execute_generate_report(params)
+
+    elif tool_name == "fact_check":
+        return _execute_fact_check(tool_input)
+
+    else:
+        return f"Unknown tool: {tool_name}"
+
+
+def _format_tool_results(results, kind):
+    from datetime import datetime as _dt
+
+    def _fmt_date(r):
+        ts = r.get("created_utc")
+        if ts:
+            try:
+                return _dt.fromtimestamp(ts).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+        return "?"
+
+    lines = []
+    for r in results:
+        if kind == "reddit":
+            comments_preview = ""
+            for c in r.get("comments", [])[:FORMAT_COMMENTS_PER_POST]:
+                body = c.get("body", "")
+                if len(body) > FORMAT_COMMENT_BODY_CAP:
+                    body = body[:FORMAT_COMMENT_BODY_CAP] + "..."
+                comments_preview += f"\n  - u/{c.get('author','?')} (+{c.get('score',0)}): {body}"
+                for reply in c.get("replies", [])[:5]:
+                    reply_body = reply.get("body", "")
+                    if len(reply_body) > FORMAT_COMMENT_BODY_CAP:
+                        reply_body = reply_body[:FORMAT_COMMENT_BODY_CAP] + "..."
+                    comments_preview += f"\n    ↳ u/{reply.get('author','?')} (+{reply.get('score',0)}): {reply_body}"
+            selftext = r.get("selftext", "")
+            if len(selftext) > FORMAT_SELFTEXT_CAP:
+                selftext = selftext[:FORMAT_SELFTEXT_CAP] + "..."
+            sub_tag = f" r/{r['subreddit_name']}" if r.get("subreddit_name") else ""
+            permalink = r.get("permalink", "")
+            link_title = f"[{r['title']}]({permalink})" if permalink else r['title']
+            lines.append(
+                f"- **{link_title}** (u/{r.get('author','?')}, {r.get('score',0)} pts, {r.get('num_comments',0)} comments, {_fmt_date(r)}{sub_tag})\n"
+                f"  {selftext}{comments_preview}"
+            )
+        else:
+            url = r.get("url", r.get("permalink", ""))
+            selftext = r.get("selftext", "")
+            if len(selftext) > FORMAT_SELFTEXT_CAP:
+                selftext = selftext[:FORMAT_SELFTEXT_CAP] + "..."
+            lines.append(
+                f"- **[{r['title']}]({url})** ({r.get('author','?')}, {_fmt_date(r)})\n"
+                f"  {selftext}"
+            )
+    text = "\n\n".join(lines) or "No results."
+    return text[:FORMAT_TOTAL_CAP] + ("\n...(truncated)" if len(text) > FORMAT_TOTAL_CAP else "")
+
+
+def _execute_generate_report(params):
+    from fetcher.reddit_client import (
+        fetch_posts_with_comments, search_posts,
+        fetch_multi_subreddit, fetch_posts_by_urls,
+    )
+    from fetcher.web_search import search_news
+
+    mode = params.get("mode", "top")
+    subreddit = params.get("subreddit", "wallstreetbets")
+    time_filter = params.get("time_filter", "7d")
+    limit = params.get("limit", 10)
+    query = params.get("query")
+    urls = params.get("urls", [])
+    listing = params.get("listing", "top")
+
+    if mode == "top":
+        posts = fetch_posts_with_comments(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_COMMENT_LIMIT, listing=listing)
+    elif mode == "search":
+        posts = search_posts(subreddit, query or "", time_filter, limit=limit, comment_limit=FETCH_COMMENT_LIMIT)
+    elif mode == "webnews":
+        posts = search_news(query or subreddit, limit=limit)
+    elif mode == "urls":
+        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT)
+    elif mode == "multi":
+        posts = fetch_multi_subreddit(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing)
+    else:
+        return f"Unknown report mode: {mode}"
+
+    report = generate_complete_report(
+        posts, subreddit, time_filter,
+        model=None, mode=mode, query=query,
+    )
+    return report
+
+
+def _execute_fact_check(claim):
+    from fetcher.web_search import search_news
+    from .prompts import FACT_CHECK_SYSTEM
+    search_results = search_news(claim, limit=FETCH_WEB_LIMIT)
+    context_lines = []
+    for p in search_results:
+        context_lines.append(f"- [{p['title']}]({p.get('permalink', p.get('url', ''))})")
+        context_lines.append(f"  {p.get('selftext', '')[:1000]}")
+    context = "\n".join(context_lines) or "No search results found."
+    user = f"## Claim to Check\n{claim}\n\n## Web Search Results\n{context}"
     return _call_llm(
         messages=[
-            {"role": "system", "content": POST_SUMMARY_SYSTEM},
-            {"role": "user", "content": POST_SUMMARY_USER.format(
-                title=post_data["title"],
-                author=post_data.get("author", "[deleted]"),
-                score=post_data["score"],
-                num_comments=post_data["num_comments"],
-                selftext=post_data.get("selftext", "") or "No text content.",
-                comments=comments_text,
-            )},
+            {"role": "system", "content": FACT_CHECK_SYSTEM},
+            {"role": "user", "content": user},
         ],
-        model=model,
+        model=None,
         max_tokens=1500,
     )
 
-def generate_final_report(subreddit, time_filter, analyses, posts_index=None, model=None):
-    from .prompts import FINAL_REPORT_SYSTEM, FINAL_REPORT_USER
 
-    analyses_text = "\n\n---\n\n".join(
-        f"### Post: {a['title']}\n{a['summary']}" for a in analyses
-    )
+def _parse_tool_calls(reply):
+    """Parse tool calls from LLM response, supporting both formats."""
+    # Format 1: <tool=name>input</tool> or <tool=name>input (missing close tag)
+    matches = re.findall(r"<tool=(\w+)>(.*?)(?:</tool>|<\|end\|>|$)", reply, re.DOTALL)
+    if matches:
+        return [(name, inp.strip()) for name, inp in matches]
 
-    if posts_index is None:
-        posts_index = "\n".join(
-            f"- {a['title']} (no URL)" for a in analyses
+    # Format 2: <|tool|>name<|end|>input<|end|> (nemotron format)
+    nemotron = re.findall(r"<\|tool\|>(\w+)\s*<\|end\|>\s*(.*?)<\|end\|>", reply, re.DOTALL)
+    if nemotron:
+        return [(name.strip(), inp.strip()) for name, inp in nemotron]
+
+    # Format 3: <longcat_tool_call>... (owl-alpha format)
+    longcat = re.search(r"<longcat_tool_call>(.*?)</longcat_tool_call>", reply, re.DOTALL)
+    if longcat:
+        content = longcat.group(1)
+        # Extract tool name
+        name_match = re.search(r"name</longcat_arg_key>(\w+)</longcat_arg_value>", content)
+        if not name_match:
+            return []
+        raw_name = name_match.group(1)
+        # Map longcat names to our tool names
+        name_map = {
+            "get_top_posts": "reddit_top",
+            "search_posts": "reddit_search",
+            "search_web": "web_search",
+            "fetch_article": "fetch_article",
+            "generate_report": "generate_report",
+            "fact_check": "fact_check",
+            "multi_reddit": "multi_reddit",
+            "reddit_urls": "reddit_urls",
+        }
+        tool_name = name_map.get(raw_name, raw_name)
+        # Extract arguments
+        args = re.findall(
+            r"<longcat_arg_key>(\w+)</longcat_arg_key>\s*(.*?)</longcat_arg_value>",
+            content, re.DOTALL,
         )
+        arg_dict = {k: v.strip() for k, v in args}
+        # Convert to input format
+        if tool_name == "reddit_top":
+            sub = arg_dict.get("subreddit", "wallstreetbets")
+            tf = arg_dict.get("time_filter", "7d")
+            return [(tool_name, f"{sub}:{tf}")]
+        elif tool_name == "reddit_search":
+            sub = arg_dict.get("subreddit", "")
+            q = arg_dict.get("query", "")
+            return [(tool_name, f"{sub}:{q}")]
+        elif tool_name in ("web_search", "fetch_article", "fact_check"):
+            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
+        elif tool_name == "generate_report":
+            return [(tool_name, json.dumps(arg_dict))]
+        else:
+            return [(tool_name, json.dumps(arg_dict))]
 
-    return _call_llm(
-        messages=[
-            {"role": "system", "content": FINAL_REPORT_SYSTEM},
-            {"role": "user", "content": FINAL_REPORT_USER.format(
-                subreddit=subreddit, time_filter=time_filter,
-                analyses=analyses_text, posts_index=posts_index,
-            )},
-        ],
-        model=model,
-        max_tokens=3000,
+    return []
+
+
+def _strip_tool_tags(text):
+    """Remove any tool call tags and fake tool result sections from text."""
+    text = re.sub(r"<tool=\w+>.*?(?:</tool>|<\|end\|>|$)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<\|tool\|>.*?<\|end\|>.*?<\|end\|>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<longcat_tool_call>.*?</longcat_tool_call>", "", text, flags=re.DOTALL)
+    text = re.sub(r"## Tool Result \(.*?\).*?(?=\n#|\n\*\*|\Z)", "", text, flags=re.DOTALL)
+    text = re.sub(r"^Here is the data from .*?:\s*\n", "", text, flags=re.MULTILINE)
+    return text.strip()
+
+
+def _is_search_bluff(text):
+    """Detect if LLM described intent to search but didn't call any tool."""
+    if not text:
+        return False
+    bluff = re.search(
+        r"I['']?ll\s+(search|check|look|find|fetch|get|gather|pull|scrape)"
+        r"|let me\s+(search|check|look|find|fetch|see|try)"
+        r"|I (will|can|could|would)\s+(search|check|look|find|fetch)"
+        r"|I'm going to\s+(search|check|look|find)"
+        r"|give me a moment"
+        r"|one moment",
+        text, re.IGNORECASE,
     )
+    return bluff is not None
+
+
+def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
+    from .prompts import AGENT_SYSTEM
+
+    llm_msgs = [{"role": "system", "content": AGENT_SYSTEM}]
+    for m in messages:
+        if m["role"] == "user":
+            llm_msgs.append({"role": "user", "content": m["content"]})
+        elif m["role"] == "assistant":
+            llm_msgs.append({"role": "assistant", "content": m["content"]})
+        elif m["role"] == "tool_result":
+            llm_msgs.append({
+                "role": "user",
+                "content": f"Here is the data from {m.get('tool', 'a tool')}:\n\n{m.get('content', '')[:TOOL_RESULT_CONTEXT_CAP]}"
+            })
+
+    seen_tools = set()
+    same_tool_streak = 0
+    last_tool = None
+
+    for _ in range(max_rounds):
+        try:
+            reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+        except RateLimitError:
+            yield FinalResponse("❌ **Rate limited** — this model is temporarily overloaded. Try a different model or retry later.")
+            return
+        except Exception as e:
+            yield FinalResponse(f"❌ **LLM error**: {e}")
+            return
+
+        tool_calls = _parse_tool_calls(reply)
+        if not tool_calls:
+            clean = _strip_tool_tags(reply)
+            # Detect LLM bluff: describes intent to search but didn't call a tool
+            if _is_search_bluff(clean):
+                llm_msgs.append({"role": "user", "content": "STOP describing intent. Output ONLY a tool tag like <tool=web_search>query</tool> or <tool=reddit_search>:query</tool>. No words before or after."})
+                continue
+            for c in reply_chunks:
+                yield StreamChunk(c)
+            yield FinalResponse(clean if clean else reply)
+            return
+
+        # Deduplicate: exact same tool+input pair
+        # + detect same-tool-name streak (agent varying query slightly to loop)
+        new_calls = []
+        forced = False
+        for name, inp in tool_calls:
+            key = (name, inp)
+            if key in seen_tools:
+                llm_msgs.append({
+                    "role": "user",
+                    "content": f"You already called `{name}` with `{inp}` and got results above. Use the data you already have and respond to the user. Do NOT call the same tool again."
+                })
+                forced = True
+            else:
+                # Track same-tool streak (e.g. reddit_search with slightly different queries)
+                if name == last_tool:
+                    same_tool_streak += 1
+                else:
+                    same_tool_streak = 0
+                last_tool = name
+
+                if same_tool_streak >= 2:
+                    # Called same tool type 3+ times in a row — force proceed
+                    llm_msgs.append({
+                        "role": "user",
+                        "content": f"You've called `{name}` multiple times with different queries. Use the data you already have and respond to the user. Do NOT search again."
+                    })
+                    forced = True
+                else:
+                    seen_tools.add(key)
+                    new_calls.append((name, inp))
+
+        if forced or not new_calls:
+            continue
+
+        results = {}
+        with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
+            futures = {pool.submit(execute_tool, n, i): (n, i) for n, i in new_calls}
+            for future in as_completed(futures):
+                name, inp = futures[future]
+                try:
+                    result_text = future.result()
+                except Exception as e:
+                    result_text = f"Tool error: {e}"
+                results[(name, inp)] = result_text
+                yield ToolEvent(name, inp, result_text)
+
+        for name, inp in new_calls:
+            result_text = results[(name, inp)]
+            llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
+            llm_msgs.append({
+                "role": "user",
+                "content": f"## Tool Result ({name})\n{result_text}\n\nContinue your response."
+            })
+
+    try:
+        reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+    except Exception as e:
+        yield FinalResponse(f"❌ **LLM error**: {e}")
+        return
+    tool_calls = _parse_tool_calls(reply)
+    if tool_calls:
+        results = {}
+        with ThreadPoolExecutor(max_workers=min(len(tool_calls), 5)) as pool:
+            futures = {pool.submit(execute_tool, n, i): (n, i) for n, i in tool_calls}
+            for future in as_completed(futures):
+                name, inp = futures[future]
+                try:
+                    result_text = future.result()
+                except Exception as e:
+                    result_text = f"Tool error: {e}"
+                results[(name, inp)] = result_text
+                yield ToolEvent(name, inp, result_text)
+
+        for name, inp in tool_calls:
+            result_text = results[(name, inp)]
+            llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
+            llm_msgs.append({
+                "role": "user",
+                "content": f"## Tool Result ({name})\n{result_text}\n\nYou MUST now respond to the user in natural language. Do NOT call any more tools."
+            })
+        try:
+            reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+        except Exception as e:
+            yield FinalResponse(f"❌ **LLM error**: {e}")
+            return
+        for c in reply_chunks:
+            yield StreamChunk(c)
+        clean = _strip_tool_tags(reply)
+        yield FinalResponse(clean if clean else reply)
+        return
+    for c in reply_chunks:
+        yield StreamChunk(c)
+    clean = _strip_tool_tags(reply)
+    yield FinalResponse(clean if clean else reply)
+
 
 def generate_complete_report(posts, subreddit, time_filter, model=None, mode="top", query=None, subreddits=None):
     from .model_utils import choose_strategy
@@ -164,7 +620,7 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
         MULTI_REPORT_SYSTEM, MULTI_REPORT_USER,
     )
 
-    MAX_COMMENT_CHARS = 1000
+    MAX_COMMENT_CHARS = 1500
     post_blocks = []
     for i, p in enumerate(posts, 1):
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
@@ -315,7 +771,7 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
 
 
 def _format_post_blocks(posts, mode="top", subreddit=""):
-    MAX_COMMENT_CHARS = 1000
+    MAX_COMMENT_CHARS = 1500
     blocks = []
     for i, p in enumerate(posts, 1):
         sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
@@ -341,6 +797,13 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
                 comments_lines.append(
                     f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
                 )
+                for reply in c.get("replies", [])[:5]:
+                    reply_body = reply.get("body", "")
+                    if len(reply_body) > MAX_COMMENT_CHARS:
+                        reply_body = reply_body[:MAX_COMMENT_CHARS] + "... [truncated]"
+                    comments_lines.append(
+                        f"  ↳ u/{reply.get('author', '[deleted]')} (+{reply.get('score', 0)}): {reply_body}"
+                    )
             comments_text = "\n".join(comments_lines) or "No comments available."
             blocks.append(f"""### Post {i}: {p['title']}
 **Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}{sub_tag}

@@ -1,0 +1,16 @@
+{
+  "id": "ea188f2c",
+  "name": "indian srteet bets",
+  "prompt": "generate a summary of indian street bets new posts",
+  "interval_minutes": 360,
+  "enabled": true,
+  "last_run": "2026-06-06T18:26:54.798675",
+  "next_run": "2026-06-07T00:26:54.798712",
+  "created_at": "2026-06-06T13:57:03.404903",
+  "results": [
+    {
+      "ran_at": "2026-06-06T18:26:54.798675",
+      "summary": "# Summary of Recent IndianStreetBets Posts\n\n## Banking Fraud & Consumer Rights Issues\n\nThe most prominent theme involves users sharing experiences with banking fraud and taking legal action:\n\n**IDFC FIRST Bank Investigation**\n> \"I am an MSME entrepreneur currently fighting a tough legal battle against IDFC FIRST Bank regarding a core-banking accounting discrepancy.\" \u2014 u/amarirakesh\n\nA user detailed their battle with IDFC FIRST Bank over a 60 paise discrepancy in loan closure, claiming the bank violated RBI rounding-off rules and subsequently deleted their comments on LinkedIn. They're using LinkedIn Support to prove the bank deleted their comments as evidence of \"Destruction of Evidence (Sec 204 IPC).\" The user claims this small discrepancy led to CIBIL damage and forced them to shut down their startup. This post has generated significant discussion about consumer rights versus corporate power.\n\n**HDFC Bank MSME Issues**\n> \"HDFC Bank illegally delayed my application for 70 days, effectively forcing me to shut down my shop. But it doesn't end there. When I complained, they resorted to blatant lies and fabricated records.\" \u2014 u/amarirakesh\n\nThe same user shared another experience with HDFC Bank, alleging they delayed a PM SVANidhi loan application for 70 days and then lied to the RBI Ombudsman about when documents were submitted. The user is now filing complaints with RBI and Consumer Court, claiming \"perjury\" and \"unfair trade practices.\"\n\n## Market Sentiment & Investment Strategy\n\n**Market Outlook**\n> \"But India is the 'Non AI' trade ... Why should India fall now \ud83d\ude02\ud83d\ude02??\" \u2014 u/romka79\n\nA post about the Indian market's readiness for Monday sparked humorous comments about market crashes and global indices. Some users mentioned taking profits ahead of potential market drops, with one noting: \"I dropped a letter to RBI head quarters with all evidence, mofos replied immediately in mail chain and reverted the cibil changes.\"\n\n**Goldman Sachs Predictions Analysis**\n> \"Rajesh Ex"
+    }
+  ]
+}

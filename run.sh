@@ -15,6 +15,16 @@ if [ ! -d venv ]; then
   ./venv/bin/pip install -q -r requirements.txt
 fi
 
+if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^searxng$'; then
+  if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^searxng$'; then
+    echo "Starting SearXNG..."
+    docker start searxng
+  fi
+else
+  echo "WARNING: SearXNG container not found. Web search will fail."
+  echo "  Create it: docker run -d --name searxng -p 4000:8080 -v ~/searxng/settings.yml:/etc/searxng/settings.yml:ro searxng/searxng"
+fi
+
 echo "Starting Reddit Investor Summary..."
 echo "  - Get Reddit creds: https://www.reddit.com/prefs/apps"
 echo "  - Get OpenRouter key: https://openrouter.ai/keys"

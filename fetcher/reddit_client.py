@@ -27,12 +27,19 @@ TIME_FILTERS = {
     "all": "all",
 }
 
-def fetch_top_posts(subreddit_name, time_filter, limit=10):
+def _fetch_listing(subreddit, listing, praw_filter, limit):
+    """Dispatch to correct PRAW listing method (top/hot/new/rising/controversial)."""
+    if listing in ("top", "controversial"):
+        return getattr(subreddit, listing)(time_filter=praw_filter, limit=limit)
+    return getattr(subreddit, listing)(limit=limit)
+
+
+def fetch_top_posts(subreddit_name, time_filter, limit=10, listing="top"):
     reddit = get_reddit()
     subreddit = reddit.subreddit(subreddit_name)
     praw_filter = TIME_FILTERS.get(time_filter, "week")
     posts = []
-    for submission in subreddit.top(time_filter=praw_filter, limit=limit):
+    for submission in _fetch_listing(subreddit, listing, praw_filter, limit):
         posts.append({
             "id": submission.id,
             "title": submission.title,
@@ -43,25 +50,37 @@ def fetch_top_posts(subreddit_name, time_filter, limit=10):
             "url": submission.url,
             "permalink": f"https://reddit.com{submission.permalink}",
             "author": str(submission.author) if submission.author else "[deleted]",
+            "subreddit_name": submission.subreddit.display_name,
         })
     return posts
 
-def fetch_top_comments(post_id, limit=10):
+def fetch_top_comments(post_id, limit=10, reply_limit=5):
     reddit = get_reddit()
     submission = reddit.submission(id=post_id)
     submission.comments.replace_more(limit=0)
     comments = []
     for comment in submission.comments[:limit]:
-        comments.append({
+        comment_data = {
             "id": comment.id,
             "body": comment.body[:2000] if hasattr(comment, "body") and comment.body else "",
             "score": comment.score,
             "author": str(comment.author) if comment.author else "[deleted]",
-        })
+            "replies": [],
+        }
+        if hasattr(comment, "replies"):
+            for reply in comment.replies[:reply_limit]:
+                if hasattr(reply, "body"):
+                    comment_data["replies"].append({
+                        "id": reply.id,
+                        "body": reply.body[:2000] if reply.body else "",
+                        "score": reply.score,
+                        "author": str(reply.author) if reply.author else "[deleted]",
+                    })
+        comments.append(comment_data)
     return comments
 
-def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10, progress_cb=None):
-    posts = fetch_top_posts(subreddit_name, time_filter, limit=post_limit)
+def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10, progress_cb=None, listing="top"):
+    posts = fetch_top_posts(subreddit_name, time_filter, limit=post_limit, listing=listing)
     with ThreadPoolExecutor(max_workers=5) as executor:
         fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
         for future in as_completed(fut_to_post):
@@ -71,6 +90,31 @@ def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, commen
                 progress_cb(post["title"], len(post["comments"]))
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
+
+def search_all_reddit(query, time_filter, limit=10, comment_limit=5):
+    reddit = get_reddit()
+    praw_filter = TIME_FILTERS.get(time_filter, "week")
+    posts = []
+    for submission in reddit.subreddit("all").search(query, time_filter=praw_filter, limit=limit):
+        posts.append({
+            "id": submission.id,
+            "title": submission.title,
+            "selftext": submission.selftext[:5000] if submission.selftext else "",
+            "score": submission.score,
+            "num_comments": submission.num_comments,
+            "created_utc": submission.created_utc,
+            "url": submission.url,
+            "permalink": f"https://reddit.com{submission.permalink}",
+            "author": str(submission.author) if submission.author else "[deleted]",
+            "subreddit_name": submission.subreddit.display_name,
+        })
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
+        for future in as_completed(fut_to_post):
+            fut_to_post[future]["comments"] = future.result()
+    posts.sort(key=lambda p: p["score"], reverse=True)
+    return posts
+
 
 def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
     reddit = get_reddit()
@@ -88,6 +132,7 @@ def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
             "url": submission.url,
             "permalink": f"https://reddit.com{submission.permalink}",
             "author": str(submission.author) if submission.author else "[deleted]",
+            "subreddit_name": submission.subreddit.display_name,
         })
     with ThreadPoolExecutor(max_workers=5) as executor:
         fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
@@ -96,54 +141,64 @@ def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
-def fetch_posts_by_urls(urls, comment_limit=10):
-    reddit = get_reddit()
+def _fetch_single_post(url, comment_limit):
     import re
+    reddit = get_reddit()
+    url = url.strip()
+    if not url:
+        return None
+    match = re.search(r'/comments/([a-z0-9]+)/', url)
+    if not match:
+        return None
+    try:
+        submission = reddit.submission(id=match.group(1))
+        submission.comment_limit = comment_limit
+        _ = submission.title
+        comments = []
+        for c in submission.comments.list()[:comment_limit]:
+            if hasattr(c, "body"):
+                comments.append({
+                    "id": c.id,
+                    "body": c.body[:2000],
+                    "score": c.score,
+                    "author": str(c.author) if c.author else "[deleted]",
+                })
+        return {
+            "id": submission.id,
+            "title": submission.title,
+            "selftext": submission.selftext[:5000] if submission.selftext else "",
+            "score": submission.score,
+            "num_comments": submission.num_comments,
+            "created_utc": submission.created_utc,
+            "url": submission.url,
+            "permalink": f"https://reddit.com{submission.permalink}",
+            "author": str(submission.author) if submission.author else "[deleted]",
+            "subreddit_name": submission.subreddit.display_name,
+            "comments": comments,
+        }
+    except Exception as e:
+        print(f"Failed to fetch {url}: {e}")
+        return None
+
+
+def fetch_posts_by_urls(urls, comment_limit=10):
     posts = []
-    for url in urls:
-        url = url.strip()
-        if not url:
-            continue
-        match = re.search(r'/comments/([a-z0-9]+)/', url)
-        if not match:
-            continue
-        try:
-            submission = reddit.submission(id=match.group(1))
-            submission.comment_limit = comment_limit
-            _ = submission.title  # force fetch
-            comments = []
-            for c in submission.comments.list()[:comment_limit]:
-                if hasattr(c, "body"):
-                    comments.append({
-                        "id": c.id,
-                        "body": c.body[:2000],
-                        "score": c.score,
-                        "author": str(c.author) if c.author else "[deleted]",
-                    })
-            posts.append({
-                "id": submission.id,
-                "title": submission.title,
-                "selftext": submission.selftext[:5000] if submission.selftext else "",
-                "score": submission.score,
-                "num_comments": submission.num_comments,
-                "created_utc": submission.created_utc,
-                "url": submission.url,
-                "permalink": f"https://reddit.com{submission.permalink}",
-                "author": str(submission.author) if submission.author else "[deleted]",
-                "comments": comments,
-            })
-        except Exception as e:
-            print(f"Failed to fetch {url}: {e}")
+    with ThreadPoolExecutor(max_workers=min(len(urls), 10)) as executor:
+        fut_to_url = {executor.submit(_fetch_single_post, u, comment_limit): u for u in urls}
+        for future in as_completed(fut_to_url):
+            post = future.result()
+            if post:
+                posts.append(post)
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
 
-def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10):
+def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10, listing="top"):
     names = [s.strip() for s in subreddits_str.split(",") if s.strip()]
     all_posts = []
     with ThreadPoolExecutor(max_workers=len(names)) as executor:
         fut_to_name = {
-            executor.submit(fetch_posts_with_comments, name, time_filter, post_limit, comment_limit): name
+            executor.submit(fetch_posts_with_comments, name, time_filter, post_limit, comment_limit, listing=listing): name
             for name in names
         }
         for future in as_completed(fut_to_name):

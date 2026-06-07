@@ -55,8 +55,10 @@ class TestParseDate:
 
 class TestFetchArticleContent:
     @patch("fetcher.article_extractor._extract_scrapling")
-    def test_fallback_on_error(self, mock_scrape):
+    @patch("fetcher.article_extractor._extract_playwright")
+    def test_fallback_on_error(self, mock_pw, mock_scrape):
         mock_scrape.return_value = (None, "some error")
+        mock_pw.return_value = (None, "playwright not installed")
         result = fetch_article_content("https://example.com")
         assert result.get("error") == "some error"
         assert result.get("url") == "https://example.com"
@@ -67,14 +69,14 @@ class TestFetchArticleContent:
             "id": "abc123",
             "url": "https://example.com",
             "title": "Test Article",
-            "content": "Full article text here",
+            "content": "Full article text here. " * 10,
             "published": "2026-01-01T00:00:00",
             "method": "scrapling",
         }, None)
         result = fetch_article_content("https://example.com")
         assert result["method"] == "scrapling"
         assert result["title"] == "Test Article"
-        assert result["content"] == "Full article text here"
+        assert "Full article text here" in result["content"]
 
     @patch("fetcher.article_extractor._extract_scrapling")
     @patch("fetcher.article_extractor._extract_playwright")
@@ -84,7 +86,7 @@ class TestFetchArticleContent:
             "id": "def456",
             "url": "https://example.com",
             "title": "PW Article",
-            "content": "From playwright",
+            "content": "From playwright. " * 10,
             "published": "2026-01-01T00:00:00",
             "method": "playwright",
         }, None)

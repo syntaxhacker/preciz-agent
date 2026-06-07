@@ -107,12 +107,54 @@ def _generic_extraction(page):
     return title.strip(), text.strip(), published_at
 
 
+# ── Cookie loading (shared) ───────────────────────────────────────────
+
+def _chrome_cookies(domain: str):
+    """Try Chrome, then Firefox, then Brave. Returns raw rookiepy cookies or None."""
+    try:
+        import rookiepy
+        # Try bare domain (catches subdomain-level cookies like datadome)
+        candidates = [domain]
+        if domain.startswith("www."):
+            candidates.append(domain[4:])  # thestreet.com
+        # Collect cookies from ALL candidates, return the richest set
+        best = None
+        best_count = 0
+        for d in candidates:
+            raw = rookiepy.chrome([d])
+            if not list(raw):
+                raw = rookiepy.firefox([d])
+            if not list(raw):
+                raw = rookiepy.brave([d])
+            count = len(list(raw)) if raw else 0
+            if count > best_count:
+                best = raw
+                best_count = count
+        return best
+    except Exception:
+        pass
+    return None
+
+
 # ── Fast path: scrapling (curl_cffi, no browser) ──────────────────────
 
 def _extract_scrapling(url: str):
+    import urllib.parse
     from scrapling.fetchers import Fetcher
+
+    domain = urllib.parse.urlparse(url).netloc
+    kwargs = {"impersonate": "chrome"}
+
+    raw = _chrome_cookies(domain)
+    if raw:
+        try:
+            import rookiepy
+            kwargs["cookies"] = rookiepy.to_cookiejar(raw)
+        except Exception:
+            pass
+
     try:
-        page = Fetcher.get(url, impersonate="chrome")
+        page = Fetcher.get(url, **kwargs)
     except Exception as e:
         return None, f"Fetch failed: {e}"
 
@@ -130,21 +172,14 @@ def _extract_scrapling(url: str):
 # ── JS-rendering path: Playwright + system Chrome ─────────────────────
 
 def _load_browser_cookies(domain: str):
-    try:
-        import rookiepy
-        raw = rookiepy.chrome([domain])
-        if not list(raw):
-            raw = rookiepy.firefox([domain])
-        if not list(raw):
-            raw = rookiepy.brave([domain])
-        if list(raw):
-            return [
-                {"name": c.get("name", ""), "value": c.get("value", ""),
-                 "domain": c.get("domain", domain), "path": c.get("path", "/")}
-                for c in raw
-            ]
-    except Exception:
-        pass
+    """Return cookies as Playwright-compatible list of dicts."""
+    raw = _chrome_cookies(domain)
+    if raw:
+        return [
+            {"name": c.get("name", ""), "value": c.get("value", ""),
+             "domain": c.get("domain", domain), "path": c.get("path", "/")}
+            for c in raw
+        ]
     return None
 
 
@@ -196,22 +231,56 @@ def _extract_playwright(url: str, timeout: int = 15):
 
 # ── Public API ────────────────────────────────────────────────────────
 
+def _is_error_page(title, content):
+    if not content or len(content.strip()) < 100:
+        return True
+    indicators = [
+        "access denied", "403 forbidden", "401 unauthorized",
+        "please enable javascript", "enable cookies",
+        "your request has been blocked", "sorry, you have been blocked",
+        "we detected unusual traffic", "cf-ray", "cloudflare",
+        "unable to load", "just a moment",
+    ]
+    lower = (title + " " + content[:500]).lower()
+    return any(ind in lower for ind in indicators)
+
+
+def fetch_articles(urls: list[str], use_browser: bool = False) -> list[dict]:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    results = []
+    with ThreadPoolExecutor(max_workers=min(len(urls), 10)) as executor:
+        fut_to_url = {executor.submit(fetch_article_content, u, use_browser): u for u in urls}
+        for future in as_completed(fut_to_url):
+            results.append(future.result())
+    return results
+
+
 def fetch_article_content(url: str, use_browser: bool = False):
+    pw_err = None
     if use_browser:
         result, err = _extract_playwright(url)
         if result:
             return result
 
     result, err = _extract_scrapling(url)
-    if result:
+    if result and not _is_error_page(result.get("title", ""), result.get("content", "")):
         return result
 
+    # Fallback: Playwright when scrapling returned an error/block page
+    if not err or "playwright" not in str(err):
+        pw_result, pw_err = _extract_playwright(url)
+        if pw_result and not _is_error_page(pw_result.get("title", ""), pw_result.get("content", "")):
+            return pw_result
+
+    if result and not _is_error_page(result.get("title", ""), result.get("content", "")):
+        return result
+    error_msg = err or pw_err or "Extraction failed"
     return {
         "id": _generate_id(url),
         "url": url,
-        "error": err or "Extraction failed",
-        "title": "",
-        "content": "",
+        "error": error_msg,
+        "title": result.get("title", "") if result else "",
+        "content": result.get("content", "") if result else "",
         "published": datetime.now().isoformat(),
-        "method": "none",
+        "method": result.get("method", "none") if result else "none",
     }
