@@ -6,3 +6,5 @@ venv/
 output/
 sessions/
 routines/
+frontend/node_modules
+frontend/.next
