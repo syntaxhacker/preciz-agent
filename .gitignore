@@ -22,3 +22,4 @@ frontend/*.tsbuildinfo
 *.log
 .DS_Store
 Thumbs.db
+frontend/UI_OVERHAUL.md
