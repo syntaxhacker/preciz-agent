@@ -9,6 +9,7 @@ export default function Home() {
   const [tab, setTab] = useState<"chat" | "routines">("chat");
   const [chatKey, setChatKey] = useState(0);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [pendingRoutinePrompt, setPendingRoutinePrompt] = useState<string | null>(null);
   const initialized = useRef(false);
 
   useEffect(() => {
@@ -67,7 +68,7 @@ export default function Home() {
 
         {/* Content */}
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-          {tab === "chat" ? <ChatContainer key={chatKey} sessionId={sessionId} /> : <RoutinesManager />}
+          {tab === "chat" ? <ChatContainer key={chatKey} sessionId={sessionId} pendingRoutinePrompt={pendingRoutinePrompt} onPromptConsumed={() => setPendingRoutinePrompt(null)} /> : <RoutinesManager onRunRoutine={(p) => { setPendingRoutinePrompt(p); setTab("chat"); }} />}
         </div>
       </main>
     </div>

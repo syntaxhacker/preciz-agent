@@ -11,6 +11,8 @@ import type { UIMessage } from "ai";
 
 interface Props {
   sessionId?: string | null;
+  pendingRoutinePrompt?: string | null;
+  onPromptConsumed?: () => void;
 }
 
 const SUGGESTION_RE = /<!--\s*SUGGESTIONS:\s*(\[[\s\S]*?\])\s*-->/;
@@ -23,7 +25,7 @@ function stripSuggestions(text: string): string {
   return text.replace(SUGGESTION_RE, "").trim();
 }
 
-export default function ChatContainer({ sessionId }: Props) {
+export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromptConsumed }: Props) {
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -122,6 +124,17 @@ export default function ChatContainer({ sessionId }: Props) {
   }, [msgLen, lastMsgId]);
 
   const isSendingRef = useRef(false);
+
+  const sentRoutineRef = useRef(false);
+  useEffect(() => {
+    if (pendingRoutinePrompt && !sentRoutineRef.current && chat.status === "ready") {
+      sentRoutineRef.current = true;
+      const text = pendingRoutinePrompt;
+      setInput("");
+      chat.sendMessage({ text }).catch(() => {});
+      onPromptConsumed?.();
+    }
+  }, [pendingRoutinePrompt, chat.status]);
 
   const handleSend = () => {
     const text = input.trim();

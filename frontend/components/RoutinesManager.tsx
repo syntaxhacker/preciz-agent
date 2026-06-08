@@ -9,7 +9,11 @@ const INTERVAL_OPTS: Record<string, number> = {
   "Every 2 hours": 120, "Every 4 hours": 240, "Every 8 hours": 480,
 };
 
-export default function RoutinesManager() {
+interface Props {
+  onRunRoutine?: (prompt: string) => void;
+}
+
+export default function RoutinesManager({ onRunRoutine }: Props) {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -43,12 +47,18 @@ export default function RoutinesManager() {
   };
 
   const handleRun = async (id: string) => {
-    setRunning(id);
-    try {
-      await runRoutine(id);
-      load();
-    } catch {}
-    setRunning(null);
+    const r = routines.find(r => r.id === id);
+    if (!r) return;
+    if (onRunRoutine) {
+      onRunRoutine(r.prompt);
+    } else {
+      setRunning(id);
+      try {
+        await runRoutine(id);
+        load();
+      } catch {}
+      setRunning(null);
+    }
   };
 
   const active = routines.filter((r) => r.enabled !== false);
