@@ -2,6 +2,7 @@
 
 import type { UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
 import SparklesIcon from "./SparklesIcon";
 import Shimmer from "./Shimmer";
 import { useState, useEffect } from "react";
@@ -285,7 +286,7 @@ function ToolPart({ p }: { p: any }) {
                   }}
                 >
                   <div className="markdown-content" style={{ fontSize: "0.7rem" }}>
-                    {displayOutput.length > 2000 ? <ReactMarkdown>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown>{displayOutput}</ReactMarkdown>}
+                    {displayOutput.length > 2000 ? <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{displayOutput}</ReactMarkdown>}
                   </div>
                 </div>
               )}
@@ -363,7 +364,7 @@ export default function ChatMessage({ msg, isLoading }: Props) {
           }}
         >
           <div className="markdown-content">
-            <ReactMarkdown>{text}</ReactMarkdown>
+            <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
           </div>
         </div>
       </div>
@@ -410,7 +411,7 @@ export default function ChatMessage({ msg, isLoading }: Props) {
           {/* Text content */}
           {text && (
             <div className="markdown-content">
-              <ReactMarkdown>{text}</ReactMarkdown>
+              <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
             </div>
           )}
         </div>
