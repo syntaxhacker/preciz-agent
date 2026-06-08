@@ -33,6 +33,14 @@ export async function deleteSession(id: string): Promise<void> {
   await fetch(`${API}/sessions/${id}`, { method: "DELETE" });
 }
 
+export async function deleteSessions(ids: string[]): Promise<void> {
+  await fetch(`${API}/sessions/delete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+}
+
 export async function fetchRoutines(): Promise<Routine[]> {
   const r = await fetch(`${API}/routines`);
   if (!r.ok) throw new Error("Failed to fetch routines");

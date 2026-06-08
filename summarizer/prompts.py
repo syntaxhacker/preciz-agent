@@ -544,6 +544,12 @@ https://cnbc.com/article/xyz</tool>
   - Verify a claim against web sources. Returns CONFIRMED/PARTIALLY_CONFIRMED/CONTRADICTED/INCONCLUSIVE.
   - Example: <tool=fact_check>FII selling accelerated in May 2026</tool>
 
+<tool=bash>date/time command</tool>
+  - Execute a date/time command. Only date, cal, uptime, timedatectl, hwclock are allowed.
+  - Example: <tool=bash>date</tool>
+  - Example: <tool=bash>date -d "2026-06-07" +%A</tool>
+  - Example: <tool=bash>cal 2026 6</tool>
+
 ## Rules
 - Answer simple questions from your knowledge first. Only use tools when you need live data.
 - For broad questions ("what's happening?"), use reddit_top or web_search.

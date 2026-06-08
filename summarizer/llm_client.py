@@ -116,6 +116,34 @@ def _stream_and_buffer(messages, model, max_tokens):
     return "".join(chunks), chunks
 
 
+def _stream_agent_round(messages, model, max_tokens):
+    """Run one LLM round with progressive streaming.
+    
+    Yields StreamChunk for each text chunk as it arrives from the API.
+    If the response is a pure tool call (<tool=...>), no chunks are yielded
+    (avoids leaking internal tool tags to the frontend).
+    
+    After exhaustion, StopIteration.value = (full_text, all_chunks_list).
+    """
+    chunks = []
+    is_tool = None
+    for chunk in _call_llm_stream(messages, model, max_tokens):
+        chunks.append(chunk)
+        if is_tool is None:
+            acc = "".join(chunks)
+            stripped = acc.lstrip()
+            if stripped.startswith("<"):
+                if "<tool" in acc or "<longcat" in acc:
+                    is_tool = True
+                elif len(acc) > 20:
+                    is_tool = False
+            elif len(acc) > 5:
+                is_tool = False
+        if not is_tool:
+            yield StreamChunk(chunk)
+    return ("".join(chunks), chunks)
+
+
 def _call_llm_json(messages, model):
     client = get_client()
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
@@ -264,8 +292,60 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
     elif tool_name == "fact_check":
         return _execute_fact_check(tool_input)
 
+    elif tool_name == "bash":
+        return _execute_bash(tool_input)
+
     else:
         return f"Unknown tool: {tool_name}"
+
+
+def _execute_bash(command: str) -> str:
+    """Execute a bash command. Limited to date/time operations only for safety."""
+    import subprocess
+    import shlex
+
+    # Whitelist of allowed date/time commands
+    allowed_prefixes = [
+        "date", "cal", "uptime", "timedatectl", "tzselect",
+        "hwclock", "ntpq", "chronyc", "ntpd",
+    ]
+
+    # Parse the command to check if it's allowed
+    parts = shlex.split(command.strip())
+    if not parts:
+        return "Error: Empty command"
+
+    cmd_name = parts[0]
+
+    # Check if the command is in the whitelist
+    if not any(cmd_name.startswith(prefix) for prefix in allowed_prefixes):
+        return f"Error: Command '{cmd_name}' is not allowed. Only date/time commands are permitted: {', '.join(allowed_prefixes)}"
+
+    # Additional safety: block dangerous flags
+    dangerous_flags = ["-rf", "--recursive", "-rm", "|", "&&", "||", ";", ">", "<", ">>"]
+    for flag in dangerous_flags:
+        if flag in command:
+            return f"Error: Dangerous pattern '{flag}' detected in command."
+
+    try:
+        result = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        output = result.stdout.strip()
+        error = result.stderr.strip()
+
+        if result.returncode != 0:
+            return f"Command failed (exit code {result.returncode}): {error or 'No error output'}"
+
+        return output or "(no output)"
+    except subprocess.TimeoutExpired:
+        return "Error: Command timed out after 10 seconds"
+    except Exception as e:
+        return f"Error executing command: {e}"
 
 
 def _format_tool_results(results, kind):
@@ -457,9 +537,11 @@ def _is_search_bluff(text):
 
 
 def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
+    from datetime import datetime
     from .prompts import AGENT_SYSTEM
 
-    llm_msgs = [{"role": "system", "content": AGENT_SYSTEM}]
+    today = datetime.now().strftime("%B %d, %Y")
+    llm_msgs = [{"role": "system", "content": f"Today is {today}.\n\n{AGENT_SYSTEM}"}]
     for m in messages:
         if m["role"] == "user":
             llm_msgs.append({"role": "user", "content": m["content"]})
@@ -477,7 +559,7 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
 
     for _ in range(max_rounds):
         try:
-            reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+            reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
         except RateLimitError:
             yield FinalResponse("❌ **Rate limited** — this model is temporarily overloaded. Try a different model or retry later.")
             return
@@ -492,8 +574,6 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
             if _is_search_bluff(clean):
                 llm_msgs.append({"role": "user", "content": "STOP describing intent. Output ONLY a tool tag like <tool=web_search>query</tool> or <tool=reddit_search>:query</tool>. No words before or after."})
                 continue
-            for c in reply_chunks:
-                yield StreamChunk(c)
             yield FinalResponse(clean if clean else reply)
             return
 
@@ -552,7 +632,7 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
             })
 
     try:
-        reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+        reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
     except Exception as e:
         yield FinalResponse(f"❌ **LLM error**: {e}")
         return
@@ -578,17 +658,13 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
                 "content": f"## Tool Result ({name})\n{result_text}\n\nYou MUST now respond to the user in natural language. Do NOT call any more tools."
             })
         try:
-            reply, reply_chunks = _stream_and_buffer(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+            reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
         except Exception as e:
             yield FinalResponse(f"❌ **LLM error**: {e}")
             return
-        for c in reply_chunks:
-            yield StreamChunk(c)
         clean = _strip_tool_tags(reply)
         yield FinalResponse(clean if clean else reply)
         return
-    for c in reply_chunks:
-        yield StreamChunk(c)
     clean = _strip_tool_tags(reply)
     yield FinalResponse(clean if clean else reply)
 

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { ChatProvider } from "@/lib/chat-store";
 
 export const metadata: Metadata = {
   title: "Preciz — AI Research Assistant",
@@ -10,9 +9,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>
-        <ChatProvider>{children}</ChatProvider>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

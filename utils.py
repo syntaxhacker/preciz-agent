@@ -65,6 +65,10 @@ def delete_session(session_id):
     if os.path.exists(path):
         os.remove(path)
 
+def delete_sessions(ids: list):
+    for session_id in ids:
+        delete_session(session_id)
+
 ROUTINES_DIR = os.path.join(_BASE, "routines")
 
 def save_routine(routine):

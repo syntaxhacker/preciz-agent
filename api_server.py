@@ -26,8 +26,10 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     messages: list
-    model: str
+    model: Optional[str] = None
     max_rounds: Optional[int] = 12
+    id: Optional[str] = None
+    selectedChatModel: Optional[str] = None
 
 class RoutineCreate(BaseModel):
     name: str
@@ -37,30 +39,91 @@ class RoutineCreate(BaseModel):
 class RoutineRun(BaseModel):
     model: Optional[str] = None
 
+class BatchDeleteRequest(BaseModel):
+    ids: list[str]
+
 # ── SSE Chat Streaming ──────────────────────────────────────────────────────
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
 from summarizer.model_utils import get_free_models
-from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session
+from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions
 from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
 
 DEFAULT_MODEL = "openrouter/owl-alpha"
 
+DEBUG_IDS: set[str] = set()
+
+def _extract_text(msg: dict) -> str:
+    if "parts" in msg:
+        parts = [p for p in msg.get("parts", []) if p.get("type") == "text"]
+        if len(parts) > 1:
+            print(f"[DUBUG] _extract_text: msg has {len(parts)} text parts, total={sum(len(p.get('text','')) for p in parts)}, ids={[p.get('id','?') for p in parts]}")
+        return "".join(p.get("text", "") for p in parts)
+    return msg.get("content", "")
+
+def _convert_messages(msgs: list) -> list:
+    out = []
+    for m in msgs:
+        role = m.get("role", "user")
+        content = _extract_text(m)
+        if role == "user":
+            out.append({"role": "user", "content": content or "..."})
+        elif role == "assistant":
+            if content:
+                out.append({"role": "assistant", "content": content})
+    return out
+
 @app.post("/api/chat")
 async def chat_stream(req: ChatRequest):
-    model = req.model or DEFAULT_MODEL
+    model = req.model or req.selectedChatModel or DEFAULT_MODEL
     max_rounds = req.max_rounds or 12
+    conv_messages = _convert_messages(req.messages)
 
     async def event_generator():
-        for event in agent_chat(req.messages, model=model, max_rounds=max_rounds):
+        msg_id = str(uuid.uuid4())
+        yield {"data": json.dumps({"type": "text-start", "id": msg_id})}
+        streamed = False
+
+        for event in agent_chat(conv_messages, model=model, max_rounds=max_rounds):
             if isinstance(event, StreamChunk):
-                yield {"event": "chunk", "data": json.dumps({"text": event.text})}
+                streamed = True
+                yield {"data": json.dumps({"type": "text-delta", "id": msg_id, "delta": event.text})}
             elif isinstance(event, ToolEvent):
-                yield {"event": "tool", "data": json.dumps({"tool": event.tool, "input": event.input, "result": event.result})}
+                print(f"[DUBUG] ToolEvent: tool={event.tool}, streamed={streamed}, ending msg {msg_id}")
+                yield {"data": json.dumps({"type": "text-end", "id": msg_id})}
+                tc_id = f"tc_{uuid.uuid4().hex[:12]}"
+                yield {"data": json.dumps({
+                    "type": "tool-input-start",
+                    "toolCallId": tc_id,
+                    "toolName": event.tool,
+                    "providerExecuted": True,
+                })}
+                yield {"data": json.dumps({
+                    "type": "tool-input-available",
+                    "toolCallId": tc_id,
+                    "toolName": event.tool,
+                    "input": event.input,
+                    "providerExecuted": True,
+                })}
+                yield {"data": json.dumps({
+                    "type": "tool-output-available",
+                    "toolCallId": tc_id,
+                    "output": event.result,
+                    "providerExecuted": True,
+                })}
+                msg_id = str(uuid.uuid4())
+                yield {"data": json.dumps({"type": "text-start", "id": msg_id})}
+                streamed = False
             elif isinstance(event, FinalResponse):
-                yield {"event": "final", "data": json.dumps({"text": event.text})}
-        yield {"event": "done", "data": "{}"}
+                if not streamed:
+                    print(f"[DUBUG] FinalResponse SENT (not streamed before) for msg {msg_id}, text_len={len(event.text)}")
+                    yield {"data": json.dumps({"type": "text-delta", "id": msg_id, "delta": event.text})}
+                else:
+                    print(f"[DUBUG] FinalResponse SKIPPED (streamed before) for msg {msg_id}, text_len={len(event.text)}")
+
+        yield {"data": json.dumps({"type": "text-end", "id": msg_id})}
+        yield {"data": json.dumps({"type": "finish", "finishReason": "stop"})}
 
     return EventSourceResponse(event_generator())
 
@@ -91,8 +154,18 @@ def remove_session(session_id: str):
     delete_session(session_id)
     return {"ok": True}
 
+@app.post("/api/sessions/delete")
+def remove_sessions_batch(req: BatchDeleteRequest):
+    delete_sessions(req.ids)
+    return {"ok": True}
+
 @app.post("/api/sessions/save")
 def save_session_api(data: dict):
+    msg_count = len(data.get("messages", []))
+    for i, m in enumerate(data.get("messages", [])):
+        c = m.get("content", "")
+        first_100 = c[:100].replace("\n", "\\n")
+        print(f"[DUBUG] save_session {data.get('id','?')} msg[{i}] role={m.get('role')} content_len={len(c)} start={first_100[:60]}")
     save_session(data)
     return {"ok": True}
 
@@ -127,7 +200,7 @@ class RunRoutineRequest(BaseModel):
     model: Optional[str] = None
 
 @app.post("/api/routines/{routine_id}/run")
-def run_routine(routine_id: str, body: RunRoutineRequest):
+async def run_routine(routine_id: str, body: RunRoutineRequest):
     routine = load_routine(routine_id)
     if not routine:
         raise HTTPException(404, "Routine not found")
@@ -135,13 +208,15 @@ def run_routine(routine_id: str, body: RunRoutineRequest):
     messages = [{"role": "user", "content": routine["prompt"]}]
     final_text = ""
     try:
-        for event in agent_chat(messages, model=model):
-            if isinstance(event, FinalResponse):
-                final_text = event.text
-            elif isinstance(event, ToolEvent):
-                pass
-            elif isinstance(event, StreamChunk):
-                pass
+        import asyncio
+        loop = asyncio.get_event_loop()
+        def _run_agent():
+            result = ""
+            for event in agent_chat(messages, model=model):
+                if isinstance(event, FinalResponse):
+                    result = event.text
+            return result
+        final_text = await loop.run_in_executor(None, _run_agent)
     except Exception as e:
         final_text = f"Error: {e}"
     now_iso = datetime.now(timezone.utc).isoformat()

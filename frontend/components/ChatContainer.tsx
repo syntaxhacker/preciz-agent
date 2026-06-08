@@ -1,151 +1,295 @@
 "use client";
 
-import { useRef, useEffect, useState, useCallback } from "react";
-import { useChat } from "@/lib/chat-store";
-import { useChatStream } from "@/lib/use-chat-stream";
-import { saveSession, fetchSession } from "@/lib/api";
+import { useRef, useEffect, useState } from "react";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
 import ChatMessage from "./ChatMessage";
+import Greeting from "./Greeting";
 import Suggestions from "./Suggestions";
+import { saveSession } from "@/lib/api";
+import type { UIMessage } from "ai";
 
-export default function ChatContainer() {
-  const chat = useChat();
-  const { send } = useChatStream();
+interface Props {
+  sessionId?: string | null;
+}
+
+const SUGGESTION_RE = /<!--\s*SUGGESTIONS:\s*(\[[\s\S]*?\])\s*-->/;
+
+function textFromParts(parts: UIMessage["parts"]): string {
+  return parts.filter(p => p.type === "text").map(p => (p as any).text).join("");
+}
+
+function stripSuggestions(text: string): string {
+  return text.replace(SUGGESTION_RE, "").trim();
+}
+
+export default function ChatContainer({ sessionId }: Props) {
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const SUGGESTION_RE = /<!--\s*SUGGESTIONS:\s*(\[.*?\])\s*-->/;
 
-  // Auto-scroll to bottom
+  const chat = useChat({
+    ...(sessionId != null ? { id: sessionId } : {}),
+    transport: new DefaultChatTransport({
+      body: { model: "openrouter/owl-alpha", max_rounds: 12 },
+    }),
+    onError: (err) => console.error("useChat error:", err),
+  });
+
+  // Load session data on mount
+  const sessionLoaded = useRef(false);
+  useEffect(() => {
+    if (sessionId && !sessionLoaded.current) {
+      sessionLoaded.current = true;
+      import("@/lib/api").then((api) =>
+        api.fetchSession(sessionId).then((data) => {
+          if (data?.messages?.length) {
+            const msgs: UIMessage[] = data.messages.map((m: any, i: number) => ({
+              id: `msg_${i}`,
+              role: m.role,
+              parts: [{ type: "text", text: m.content || "" }],
+            }));
+            console.log("[DUBUG] session loaded", sessionId, "msgs:", msgs.length, msgs.map(m => ({ id: m.id, role: m.role, textLen: (m.parts[0] as any)?.text?.length })));
+            chat.setMessages(msgs);
+          }
+        })
+      ).catch(() => {});
+    }
+  }, [sessionId]);
+
+  const msgLen = chat.messages.length;
+  const msgStatus = chat.status;
+  const lastMsgId = chat.messages[chat.messages.length - 1]?.id;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chat.messages]);
+  }, [msgLen, msgStatus]);
 
-  // Parse suggestions from last assistant message
+  const savedRef = useRef({ count: 0, id: "" });
   useEffect(() => {
     const last = chat.messages[chat.messages.length - 1];
-    if (last?.role === "assistant") {
+    if (last?.role === "assistant" && chat.status === "ready" && msgLen > 0 &&
+        (savedRef.current.count !== msgLen || savedRef.current.id !== chat.id)) {
+      savedRef.current = { count: msgLen, id: chat.id };
+      const text = stripSuggestions(textFromParts(last.parts));
+      const textParts = last.parts.filter(p => p.type === "text");
+      const textLen = textParts.reduce((a: number, b: any) => a + (b.text?.length || 0), 0);
+      console.log("[DUBUG] auto-save", chat.id, "msgs:", msgLen, "last textParts:", textParts.length, "textLen:", textLen, "doubled?", textParts.length > 1 ? "YES" : "no");
+      saveSession({
+        id: chat.id,
+        title: text.slice(0, 50) || "Chat",
+        model: "openrouter/owl-alpha",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+        messages: chat.messages.map(m => ({
+          role: m.role,
+          content: m.role === "assistant" ? stripSuggestions(textFromParts(m.parts)) : textFromParts(m.parts),
+        })),
+      }).catch(() => {});
+    }
+  }, [msgStatus, msgLen]);
+
+  useEffect(() => {
+    const last = chat.messages[chat.messages.length - 1];
+    if (!last) { setSuggestions([]); return; }
+    if (last.role === "assistant") {
+      const text = textFromParts(last.parts);
       try {
-        const m = last.content.match(SUGGESTION_RE);
+        const m = text.match(SUGGESTION_RE);
         if (m) {
           const parsed = JSON.parse(m[1]);
           setSuggestions(Array.isArray(parsed) ? parsed : []);
-        } else {
-          setSuggestions([]);
+          return;
         }
-      } catch {
-        setSuggestions([]);
-      }
+      } catch {}
+      setSuggestions([]);
     } else {
       setSuggestions([]);
     }
-  }, [chat.messages]);
+  }, [msgLen, lastMsgId]);
 
-  // Save session after assistant response
-  const lastMsg = chat.messages[chat.messages.length - 1];
-  useEffect(() => {
-    if (lastMsg?.role === "assistant" && chat.sessionId && !chat.isLoading) {
-      const title = chat.sessionTitle || lastMsg.content.slice(0, 50);
-      saveSession({
-        id: chat.sessionId,
-        title,
-        model: "",
-        created: new Date().toISOString(),
-        updated: new Date().toISOString(),
-        messages: chat.messages,
-      }).catch(() => {});
-    }
-  }, [lastMsg?.role === "assistant" && !chat.isLoading]);
+  const isSendingRef = useRef(false);
 
-  const handleSend = useCallback(async () => {
+  const handleSend = () => {
     const text = input.trim();
-    if (!text || chat.isLoading) return;
+    if (!text || chat.status === "submitted" || chat.status === "streaming" || isSendingRef.current) return;
+    isSendingRef.current = true;
     setInput("");
-    if (!chat.sessionId) {
-      chat.setSessionId(crypto.randomUUID().slice(0, 8));
-      chat.setMessages([]);
-    }
-    chat.addMessage({ role: "user", content: text });
-    // Wait a tick for state to update
-    await new Promise((r) => setTimeout(r, 0));
-    // Trigger streaming
-    const msgs = [...chat.messages, { role: "user" as const, content: text }];
-    send(msgs, "openrouter/owl-alpha");
-  }, [input, chat, send]);
+    console.log("Sending message:", text);
+    chat.sendMessage({ text })
+      .catch((err: any) => console.error("sendMessage error:", err))
+      .finally(() => { isSendingRef.current = false; });
+  };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
 
-  const handleSuggestion = useCallback(async (s: string) => {
-    if (chat.isLoading) return;
-    const userMsg = { role: "user" as const, content: s };
-    chat.addMessage(userMsg);
+  const handleSuggestion = (s: string) => {
+    if (chat.status === "submitted" || chat.status === "streaming") return;
     setSuggestions([]);
-    await new Promise((r) => setTimeout(r, 0));
-    send([...chat.messages, userMsg], "openrouter/owl-alpha");
-  }, [chat, send]);
+    console.log("Sending suggestion:", s);
+    chat.sendMessage({ text: s }).catch((err: any) => console.error("sendMessage error:", err));
+  };
+
+  const isLoading = chat.status === "submitted" || chat.status === "streaming";
+
+  // Auto-resize textarea
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 192) + "px";
+    }
+  }, [input]);
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-      {/* Messages area */}
-      <div style={{ flex: 1, overflowY: "auto", padding: "1rem" }}>
-        {chat.messages.length === 0 && (
-          <div style={{ textAlign: "center", marginTop: "4rem", color: "var(--sidebar-muted)" }}>
-            <p style={{ fontSize: "1.5rem", margin: 0 }}>🧠</p>
-            <p>Ask about markets, stocks, Reddit trends...</p>
+    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, background: "var(--background)" }}>
+      {/* Messages area — takes all remaining space, scrolls */}
+      <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+        {chat.messages.length === 0 && !isLoading && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: "100%",
+              padding: "4rem 1rem",
+            }}
+          >
+            <Greeting />
           </div>
         )}
-        {chat.messages.map((msg, i) => (
-          <ChatMessage key={i} msg={msg} />
-        ))}
+        <div
+          style={{
+            maxWidth: "56rem",
+            margin: "0 auto",
+            padding: "1.5rem 0.5rem",
+            display: "flex",
+            flexDirection: "column",
+            gap: "1.25rem",
+          }}
+        >
+          {chat.messages.map((msg, i) => (
+            <ChatMessage
+              key={msg.id || i}
+              msg={msg}
+              isLoading={isLoading && i === chat.messages.length - 1}
+            />
+          ))}
 
-        {/* Suggestions */}
-        <Suggestions suggestions={suggestions} onSelect={handleSuggestion} />
-        <div ref={bottomRef} />
+          {/* Error */}
+          {chat.error && (
+            <div
+              style={{
+                color: "var(--destructive)",
+                fontSize: "0.8rem",
+                padding: "0.5rem 0.75rem",
+                background: "oklch(0.7 0.15 25 / 0.1)",
+                borderRadius: "var(--radius)",
+                border: `1px solid oklch(0.7 0.15 25 / 0.2)`,
+              }}
+            >
+              Error: {chat.error.message}
+            </div>
+          )}
+
+          {/* Suggestions */}
+          {suggestions.length > 0 && (
+            <div style={{ padding: "0 0.5rem" }}>
+              <Suggestions suggestions={suggestions} onSelect={handleSuggestion} />
+            </div>
+          )}
+
+          <div ref={bottomRef} style={{ minHeight: 24, minWidth: 24, flexShrink: 0 }} />
+        </div>
       </div>
 
-      {/* Input area */}
-      <div style={{
-        borderTop: "1px solid var(--border)", padding: "0.75rem 1rem",
-        background: "var(--chat-bg)",
-      }}>
-        <div style={{ display: "flex", gap: "0.5rem", maxWidth: "50rem", margin: "0 auto" }}>
-          <input
-            ref={inputRef}
-            type="text"
+      {/* Input area — pinned to bottom */}
+      <div
+        style={{
+          borderTop: `1px solid var(--border)`,
+          padding: "0.75rem 1rem",
+          background: "var(--background)",
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: "50rem",
+            margin: "0 auto",
+            borderRadius: "var(--radius)",
+            border: `1px solid var(--border)`,
+            background: "var(--card)",
+            boxShadow: isLoading ? "var(--shadow-composer-focus)" : "var(--shadow-composer)",
+            transition: "box-shadow 0.2s",
+            overflow: "hidden",
+          }}
+        >
+          <textarea
+            ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask about markets, stocks, Reddit trends..."
-            disabled={chat.isLoading}
+            placeholder="What would you like to know?"
+            disabled={isLoading}
+            rows={1}
             style={{
-              flex: 1, padding: "0.6rem 0.9rem", borderRadius: "0.5rem",
-              border: "1px solid var(--border)", background: "#1a1a1a",
-              color: "#eee", fontSize: "0.88rem", outline: "none",
+              width: "100%",
+              padding: "0.75rem 0.875rem",
+              border: "none",
+              background: "transparent",
+              color: "var(--foreground)",
+              fontSize: "0.875rem",
+              lineHeight: 1.5,
+              outline: "none",
+              resize: "none",
+              minHeight: "2.5rem",
+              maxHeight: "12rem",
+              fontFamily: "inherit",
             }}
           />
-          <button
-            onClick={handleSend}
-            disabled={chat.isLoading || !input.trim()}
+          <div
             style={{
-              padding: "0.6rem 1.2rem", borderRadius: "0.5rem",
-              border: "none", background: chat.isLoading ? "#333" : "#5b9aff",
-              color: "#fff", cursor: chat.isLoading ? "not-allowed" : "pointer",
-              fontWeight: 600, fontSize: "0.88rem",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              padding: "0 0.5rem 0.5rem",
             }}
           >
-            {chat.isLoading ? (
-              <span style={{ display: "flex", gap: "0.15rem" }}>
-                <span className="typing-dot">.</span>
-                <span className="typing-dot">.</span>
-                <span className="typing-dot">.</span>
-              </span>
-            ) : "➤"}
-          </button>
+            <button
+              onClick={isLoading ? undefined : handleSend}
+              disabled={(!isLoading && !input.trim())}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: "var(--radius)",
+                border: "none",
+                background: isLoading ? "var(--secondary)" : input.trim() ? "var(--primary)" : "var(--muted)",
+                color: isLoading ? "var(--secondary-foreground)" : input.trim() ? "var(--primary-foreground)" : "var(--muted-foreground)",
+                cursor: isLoading || !input.trim() ? "default" : "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                transition: "all 0.15s",
+                flexShrink: 0,
+              }}
+              aria-label={isLoading ? "Stop" : "Send"}
+            >
+              {isLoading ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14M12 5l7 7-7 7" />
+                </svg>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

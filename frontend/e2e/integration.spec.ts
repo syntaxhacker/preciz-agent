@@ -1,0 +1,515 @@
+import { test, expect } from "./helpers";
+import {
+  API_URL,
+  BASE_URL,
+  makeTestSession,
+  makeTestRoutine,
+} from "./helpers";
+import type { APIRequestContext } from "@playwright/test";
+
+test.describe("Integration & API", () => {
+  // ── Shared Helpers ──────────────────────────────────────────────────────
+
+  async function parseSSE(text: string): Promise<any[]> {
+    const events: any[] = [];
+    for (const line of text.split("\n")) {
+      if (line.startsWith("data: ")) {
+        const json = line.slice(6).trim();
+        if (json) events.push(JSON.parse(json));
+      }
+    }
+    return events;
+  }
+
+  async function createSessionViaAPI(request: APIRequestContext) {
+    const session = makeTestSession();
+    const res = await request.post(`${API_URL}/api/sessions/save`, {
+      data: session,
+    });
+    expect(res.status()).toBe(200);
+    return session;
+  }
+
+  async function deleteSessionViaAPI(
+    request: APIRequestContext,
+    id: string,
+  ) {
+    const res = await request.delete(`${API_URL}/api/sessions/${id}`);
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+  }
+
+  async function createRoutineViaAPI(request: APIRequestContext) {
+    const data = makeTestRoutine();
+    const res = await request.post(`${API_URL}/api/routines`, { data });
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    return { id: body.id as string, data };
+  }
+
+  async function deleteRoutineViaAPI(
+    request: APIRequestContext,
+    id: string,
+  ) {
+    const res = await request.delete(`${API_URL}/api/routines/${id}`);
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+  }
+
+  // ── UI Tests (need browser) ────────────────────────────────────────────
+
+  test.describe("UI", () => {
+    test.beforeEach(async ({ page }) => {
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    });
+
+    // ── 5.1 Tab switching ────────────────────────────────────────────────
+
+    test("5.1 Tab switching: Chat ↔ Routines", async ({ page }) => {
+      await page.waitForSelector("input[type='text']", { timeout: 15000 });
+      await expect(
+        page.locator("input[type='text']"),
+      ).toBeVisible();
+
+      // Click Routines tab
+      await page.getByText("⏰ Routines").click();
+
+      // Verify RoutinesManager is visible
+      await expect(
+        page.getByText("Create Routine"),
+      ).toBeVisible({ timeout: 5000 });
+
+      // Verify chat empty state is NOT visible (use chat-specific marker)
+      await expect(
+        page.getByText("Ask about markets"),
+      ).not.toBeVisible();
+
+      // Click Chat tab
+      await page.getByText("💬 Chat").click();
+
+      // Verify chat input IS visible again
+      await expect(
+        page.locator("input[type='text']"),
+      ).toBeVisible({ timeout: 5000 });
+    });
+
+    // ── 5.13 Tab switch while stream active ──────────────────────────────
+
+    test("5.13 Tab switch while stream active — clean unmount", async ({
+      page,
+    }) => {
+      // Intercept the chat API call with a valid slow SSE stream
+      await page.route("**/api/chat", async (route) => {
+        const body =
+          `data: {"type":"text-start","id":"test-13"}\n\ndata: {"type":"text-delta","id":"test-13","delta":"Hello"}\n\n`;
+        await route.fulfill({
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+          body,
+        });
+      });
+
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error")
+          errors.push(`[console.error] ${msg.text()}`);
+      });
+
+      await page.waitForSelector("input[type='text']", { timeout: 15000 });
+
+      // Send a message
+      const input = page.locator("input[type='text']");
+      await input.fill("tell me about stocks");
+      await input.press("Enter");
+
+      // Briefly let the stream start, then immediately switch tabs
+      await page.waitForTimeout(800);
+
+      // Click Routines tab while stream is active
+      await page.getByText("⏰ Routines").click();
+
+      // Let any async errors propagate
+      await page.waitForTimeout(2000);
+
+      // Verify no console errors occurred during the switch
+      expect(errors.length).toBe(0);
+
+      // Verify RoutinesManager is visible
+      await expect(
+        page.getByText("Create Routine"),
+      ).toBeVisible({ timeout: 5000 });
+
+      // Switch back to Chat
+      await page.getByText("💬 Chat").click();
+
+      // Verify chat is in a clean state (empty state + input visible)
+      await expect(
+        page.locator("input[type='text']"),
+      ).toBeVisible({ timeout: 5000 });
+
+      await expect(
+        page.getByText("Ask about markets"),
+      ).toBeVisible({ timeout: 5000 });
+
+      // Clean up route interception
+      await page.unroute("**/api/chat");
+    });
+
+    // ── 5.16 SSE malformed event — error display ─────────────────────────
+
+    test("5.16 SSE with malformed event", async ({ page }) => {
+      // Intercept the chat API call and return malformed SSE (invalid JSON in data)
+      await page.route("**/api/chat", async (route) => {
+        await route.fulfill({
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+          body: 'data: {invalid json here}\n\ndata: [DONE]\n\n',
+        });
+      });
+
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      await page.waitForSelector("input[type='text']", { timeout: 15000 });
+
+      // Send a message that will trigger the intercepted error
+      const input = page.locator("input[type='text']");
+      await input.fill("hi");
+      await input.press("Enter");
+
+      // Wait for processing to complete
+      await page.waitForTimeout(3000);
+
+      // The page should NOT crash — input should still be usable
+      await expect(input).toBeVisible({ timeout: 5000 });
+
+      // No unhandled JS errors should have crashed the page
+      const crashErrors = pageErrors.filter(
+        (e) => !e.includes("JSON") && !e.includes("parse") && !e.includes("Unexpected token"),
+      );
+      expect(crashErrors.length).toBe(0);
+
+      // Clean up route interception
+      await page.unroute("**/api/chat");
+    });
+  });
+
+  // ── API: Health & Chat ─────────────────────────────────────────────────
+
+  // ── 5.2 GET /api/health ────────────────────────────────────────────────
+
+  test("5.2 GET /api/health returns correct response", async ({
+    request,
+  }) => {
+    const res = await request.get(`${API_URL}/api/health`);
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe("ok");
+    expect(typeof body.searxng).toBe("boolean");
+  });
+
+  // ── 5.3 POST /api/chat valid body ─────────────────────────────────────
+
+  test(
+    "5.3 POST /api/chat with valid body returns SSE stream",
+    async ({ request }) => {
+      test.setTimeout(60000);
+      const res = await request.post(`${API_URL}/api/chat`, {
+        data: {
+          messages: [{ role: "user", content: "hi" }],
+          model: "openrouter/owl-alpha",
+          max_rounds: 12,
+        },
+      });
+      expect(res.status()).toBe(200);
+      const contentType = res.headers()["content-type"] || "";
+      expect(contentType).toContain("text/event-stream");
+
+      const text = await res.text();
+      const events = await parseSSE(text);
+      expect(events.length).toBeGreaterThanOrEqual(3);
+      expect(events[0].type).toBe("text-start");
+      expect(events[events.length - 1].type).toBe("finish");
+    });
+
+  // ── 5.4 POST /api/chat tool-triggering ────────────────────────────────
+
+  test(
+    "5.4 POST /api/chat with tool-triggering query",
+    async ({ request }) => {
+      test.setTimeout(60000);
+      const res = await request.post(`${API_URL}/api/chat`, {
+        data: {
+          messages: [
+            { role: "user", content: "search for AI news" },
+          ],
+          model: "openrouter/owl-alpha",
+          max_rounds: 5,
+        },
+      });
+      expect(res.status()).toBe(200);
+
+      const text = await res.text();
+      const events = await parseSSE(text);
+
+      // Verify tool events exist (conditional — LLM may not always use tools)
+      const toolInputStarts = events.filter(
+        (e) => e.type === "tool-input-available",
+      );
+      const toolResults = events.filter((e) => e.type === "tool-output-available");
+      if (toolInputStarts.length > 0) {
+        expect(toolResults.length).toBeGreaterThanOrEqual(1);
+      }
+
+      // Verify finish event at the end
+      expect(events[events.length - 1].type).toBe("finish");
+    });
+
+  // ── 5.14 CORS ──────────────────────────────────────────────────────────
+
+  test("5.14 CORS headers on OPTIONS preflight", async ({
+    request,
+  }) => {
+    const res = await request.fetch(`${API_URL}/api/chat`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:3000",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    expect(res.status()).toBe(200);
+    const headers = res.headers();
+    const allowOrigin =
+      headers["access-control-allow-origin"] || "";
+    expect(
+      allowOrigin === "http://localhost:3000" ||
+        allowOrigin === "*",
+    ).toBe(true);
+    const allowMethods =
+      headers["access-control-allow-methods"] || "";
+    expect(allowMethods).toContain("POST");
+    const allowHeaders =
+      headers["access-control-allow-headers"] || "";
+    // allowHeaders may be empty if the backend uses a wildcard or default config
+    if (allowHeaders) {
+      expect(allowHeaders).toContain("Content-Type");
+    }
+  });
+
+  // ── 5.15 Backend unreachable ──────────────────────────────────────────
+
+  test("5.15 Backend unreachable — error state shown", async ({
+    request,
+  }) => {
+    // Send a malformed request to the Next.js proxy route,
+    // which will forward it to the backend. The backend should
+    // reject this, and the proxy returns a synthetic SSE error.
+    const res = await request.post(`${BASE_URL}/api/chat`, {
+      data: {},
+    });
+    expect(res.status()).toBe(200);
+    const contentType = res.headers()["content-type"] || "";
+    expect(contentType).toContain("text/event-stream");
+
+    const text = await res.text();
+    const events = await parseSSE(text);
+
+    // Verify the error event format
+    const errorEvent = events.find((e) => e.type === "error");
+    expect(errorEvent).toBeDefined();
+    expect(errorEvent.errorText).toBeTruthy();
+
+    const finishEvent = events.find((e) => e.type === "finish");
+    expect(finishEvent).toBeDefined();
+    expect(finishEvent.finishReason).toBe("error");
+  });
+
+  // ── API: Sessions ──────────────────────────────────────────────────────
+
+  // ── 5.5 GET /api/sessions ──────────────────────────────────────────────
+
+  test("5.5 GET /api/sessions returns list", async ({ request }) => {
+    const res = await request.get(`${API_URL}/api/sessions`);
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveProperty("sessions");
+    expect(Array.isArray(body.sessions)).toBe(true);
+    // If the array is non-empty, each session must have id, title, created, updated
+    if (body.sessions.length > 0) {
+      for (const s of body.sessions) {
+        expect(s).toHaveProperty("id");
+        expect(s).toHaveProperty("title");
+        expect(s).toHaveProperty("created");
+        expect(s).toHaveProperty("updated");
+      }
+    }
+  });
+
+  // ── 5.6 GET /api/sessions/:id ──────────────────────────────────────────
+
+  test("5.6 GET /api/sessions/:id returns session or 404", async ({
+    request,
+  }) => {
+    // Fetch non-existent session
+    const notFound = await request.get(
+      `${API_URL}/api/sessions/nonexistent-id-12345`,
+    );
+    expect(notFound.status()).toBe(404);
+
+    // Create a session
+    const session = await createSessionViaAPI(request);
+
+    // Fetch by ID
+    const found = await request.get(
+      `${API_URL}/api/sessions/${session.id}`,
+    );
+    expect(found.status()).toBe(200);
+    const body = await found.json();
+    expect(body.id).toBe(session.id);
+    expect(body.messages).toEqual(session.messages);
+
+    // Clean up
+    await deleteSessionViaAPI(request, session.id);
+  });
+
+  // ── 5.7 POST /api/sessions/save ────────────────────────────────────────
+
+  test("5.7 POST /api/sessions/save writes a session", async ({
+    request,
+  }) => {
+    const session = makeTestSession();
+
+    // Save the session
+    const saveRes = await request.post(
+      `${API_URL}/api/sessions/save`,
+      { data: session },
+    );
+    expect(saveRes.status()).toBe(200);
+    const saveBody = await saveRes.json();
+    expect(saveBody.ok).toBe(true);
+
+    // Fetch it back
+    const fetchRes = await request.get(
+      `${API_URL}/api/sessions/${session.id}`,
+    );
+    expect(fetchRes.status()).toBe(200);
+    const fetchBody = await fetchRes.json();
+    expect(fetchBody.messages).toEqual(session.messages);
+
+    // Clean up
+    await deleteSessionViaAPI(request, session.id);
+  });
+
+  // ── 5.8 DELETE /api/sessions/:id ───────────────────────────────────────
+
+  test("5.8 DELETE /api/sessions/:id deletes a session", async ({
+    request,
+  }) => {
+    const session = await createSessionViaAPI(request);
+
+    // Delete it
+    const delRes = await request.delete(
+      `${API_URL}/api/sessions/${session.id}`,
+    );
+    expect(delRes.status()).toBe(200);
+    const delBody = await delRes.json();
+    expect(delBody.ok).toBe(true);
+
+    // Verify it's gone
+    const afterDel = await request.get(
+      `${API_URL}/api/sessions/${session.id}`,
+    );
+    expect(afterDel.status()).toBe(404);
+  });
+
+  // ── API: Routines ──────────────────────────────────────────────────────
+
+  // ── 5.9 GET /api/routines ──────────────────────────────────────────────
+
+  test("5.9 GET /api/routines returns list", async ({ request }) => {
+    const res = await request.get(`${API_URL}/api/routines`);
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveProperty("routines");
+    expect(Array.isArray(body.routines)).toBe(true);
+  });
+
+  // ── 5.10 POST /api/routines ────────────────────────────────────────────
+
+  test("5.10 POST /api/routines creates a routine", async ({
+    request,
+  }) => {
+    const { id, data } = await createRoutineViaAPI(request);
+
+    // Verify the created routine appears in the list
+    const listRes = await request.get(`${API_URL}/api/routines`);
+    expect(listRes.status()).toBe(200);
+    const listBody = await listRes.json();
+    const found = listBody.routines.find((r: any) => r.id === id);
+    expect(found).toBeDefined();
+    expect(found.name).toBe(data.name);
+    expect(found.prompt).toBe(data.prompt);
+    expect(found.enabled).toBe(true);
+    expect(found).toHaveProperty("created_at");
+
+    // Clean up
+    await deleteRoutineViaAPI(request, id);
+  });
+
+  // ── 5.11 POST /api/routines/:id/run ────────────────────────────────────
+
+  test(
+    "5.11 POST /api/routines/:id/run executes a routine",
+    async ({ request }) => {
+      test.setTimeout(60000);
+      const { id } = await createRoutineViaAPI(request);
+
+      // Run the routine (synchronous — returns when execution completes)
+      const runRes = await request.post(
+        `${API_URL}/api/routines/${id}/run`,
+        { data: {} },
+      );
+      expect(runRes.status()).toBe(200);
+      const runBody = await runRes.json();
+      expect(runBody.ok).toBe(true);
+      expect(typeof runBody.summary).toBe("string");
+
+      // Verify last_run is now set
+      const checkRes = await request.get(
+        `${API_URL}/api/routines`,
+      );
+      const checkBody = await checkRes.json();
+      const found = checkBody.routines.find((r: any) => r.id === id);
+      expect(found).toBeDefined();
+      expect(found.last_run).not.toBeNull();
+
+      // Clean up
+      await deleteRoutineViaAPI(request, id);
+    });
+
+  // ── 5.12 DELETE /api/routines/:id ──────────────────────────────────────
+
+  test("5.12 DELETE /api/routines/:id deletes a routine", async ({
+    request,
+  }) => {
+    const { id } = await createRoutineViaAPI(request);
+
+    // Delete it
+    const delRes = await request.delete(
+      `${API_URL}/api/routines/${id}`,
+    );
+    expect(delRes.status()).toBe(200);
+    const delBody = await delRes.json();
+    expect(delBody.ok).toBe(true);
+
+    // Verify it's gone from the list
+    const listRes = await request.get(`${API_URL}/api/routines`);
+    expect(listRes.status()).toBe(200);
+    const listBody = await listRes.json();
+    const found = listBody.routines.find((r: any) => r.id === id);
+    expect(found).toBeUndefined();
+  });
+});
