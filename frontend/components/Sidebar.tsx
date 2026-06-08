@@ -1,45 +1,58 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck, createRoutine, suggestRoutinePrompt } from "@/lib/api";
+import { fetchModels, fetchSessions, deleteSession, deleteSessions, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare, X } from "lucide-react";
+
+function timeAgo(iso: string): string {
+  const now = Date.now();
+  const then = new Date(iso).getTime();
+  const diff = now - then;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 
 interface Props {
   onNewChat: () => void;
   onSelectSession?: (id: string) => void;
   currentSessionId?: string | null;
+  apiOk?: boolean | null;
+  model: string;
+  onModelChange: (model: string) => void;
 }
 
-export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }: Props) {
+export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, apiOk, model, onModelChange }: Props) {
   const [models, setModels] = useState<ModelInfo[]>([]);
-  const [lastModel, setLastModel] = useState("");
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [searxngOk, setSearxngOk] = useState<boolean | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
   const [suggesting, setSuggesting] = useState<string | null>(null);
   const animateRef = useRef(true);
 
   const load = useCallback(async () => {
-    const [mRes, sRes, hRes] = await Promise.allSettled([
-      fetchModels(), fetchSessions(), healthCheck(),
+    const [mRes, sRes] = await Promise.allSettled([
+      fetchModels(), fetchSessions(),
     ]);
     if (mRes.status === "fulfilled") {
       setModels(mRes.value.models);
-      setLastModel(mRes.value.last_model);
     }
     if (sRes.status === "fulfilled") {
       setSessions(sRes.value);
     }
-    setSearxngOk(hRes.status === "fulfilled" ? hRes.value.searxng : false);
     animateRef.current = false;
   }, []);
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 60000);
-    return () => clearInterval(interval);
+    const t = window.setInterval(load, 60000);
+    return () => window.clearInterval(t);
   }, [load]);
 
   const handleDelete = async (id: string) => {
@@ -89,28 +102,46 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
       style={{
         width: "18rem",
         minWidth: "18rem",
+        height: "100%",
         background: "var(--sidebar)",
         display: "flex",
         flexDirection: "column",
         borderRight: `1px solid var(--sidebar-border)`,
+        overflow: "hidden",
       }}
     >
       {/* Header */}
       <div
         style={{
-          padding: "1rem",
+          padding: "0.75rem 1rem 0.5rem",
           borderBottom: `1px solid var(--sidebar-border)`,
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
         }}
       >
-        <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="var(--sidebar-foreground)" strokeWidth="2">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-        <h1 style={{ fontSize: "1rem", margin: 0, fontWeight: 600, color: "var(--sidebar-foreground)", letterSpacing: "-0.025em" }}>
-          Preciz
-        </h1>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="var(--sidebar-foreground)" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <h1 style={{ fontSize: "1rem", margin: 0, fontWeight: 600, color: "var(--sidebar-foreground)", letterSpacing: "-0.025em" }}>
+            Preciz
+          </h1>
+        </div>
+        <a
+          href="https://github.com/syntaxhacker"
+          target="_blank"
+          rel="noreferrer"
+          style={{
+            fontSize: "0.6rem",
+            color: "var(--sidebar-muted)",
+            textDecoration: "none",
+            marginTop: "0.15rem",
+            display: "inline-block",
+            transition: "color 0.15s",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--sidebar-foreground)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--sidebar-muted)"; }}
+        >
+          by syntaxhacker
+        </a>
       </div>
 
       {/* New Chat */}
@@ -157,8 +188,8 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         </label>
         <select
           id="model-select"
-          value={lastModel}
-          onChange={(e) => setLastModel(e.target.value)}
+          value={model}
+          onChange={(e) => onModelChange(e.target.value)}
           style={{
             width: "100%",
             padding: "0.4rem 0.5rem",
@@ -305,14 +336,16 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                   opacity: isCurrent ? 1 : 0.8,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.4rem",
                   transition: "opacity 0.15s",
                 }}
               >
-                <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
-                {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
+                <span style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                  <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
+                  {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
+                </span>
+                <span style={{ display: "block", fontSize: "0.6rem", color: "var(--sidebar-muted)", marginTop: "0.15rem", opacity: 0.7 }}>
+                  {timeAgo(s.updated || s.created)}
+                </span>
               </button>
               {s.routine_eligible && (
                 <button
@@ -368,29 +401,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         })}
       </div>
 
-      {/* Health status */}
-      <div
-        style={{
-          padding: "0.6rem 1rem",
-          borderTop: `1px solid var(--sidebar-border)`,
-          fontSize: "0.7rem",
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
-          color: "var(--sidebar-muted)",
-        }}
-      >
-        <span
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: "50%",
-            background: searxngOk === null ? "oklch(0.7 0.15 85)" : searxngOk ? "oklch(0.7 0.15 145)" : "oklch(0.7 0.15 25)",
-            animation: searxngOk === null ? "thinking-dot 1.4s ease-in-out infinite" : undefined,
-          }}
-        />
-        SearXNG {searxngOk === null ? "checking..." : searxngOk ? "connected" : "disconnected"}
-      </div>
+
 
       {suggesting && (
         <div

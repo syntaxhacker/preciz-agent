@@ -9,8 +9,19 @@ import sys
 from unittest.mock import patch, MagicMock, ANY
 import pytest
 
-# ensure project root is on sys.path so imports work
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _mock_round(reply: str, chunks: list):
+    """Return a mock generator for _stream_agent_round."""
+    def _fn(*_a, **_kw):
+        def _gen():
+            if reply and not reply.startswith("<"):
+                from summarizer.llm_client import StreamChunk
+                yield StreamChunk(reply)
+            return reply, chunks
+        return _gen()
+    return _fn
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────
@@ -148,8 +159,8 @@ class TestAgentChat:
     def test_agent_yields_final_response(self, mock_posts):
         from summarizer.llm_client import agent_chat, FinalResponse, StreamChunk
 
-        with patch("summarizer.llm_client._stream_and_buffer") as mock_call:
-            mock_call.return_value = ("The report says AVGO is a buy.", ["The report says AVGO is a buy."])
+        with patch("summarizer.llm_client._stream_agent_round",
+                   _mock_round("The report says AVGO is a buy.", ["The report says AVGO is a buy."])):
             events = list(agent_chat(
                 [{"role": "user", "content": "What does the report say?"}],
                 model="test/model",
@@ -166,10 +177,9 @@ class TestAgentChat:
         def side_effect(messages, model, max_tokens):
             call_count[0] += 1
             if call_count[0] == 1:
-                return ("<tool=web_search>AVGO stock price</tool>", ["<tool=web_search>AVGO stock price</tool>"])
-            return ("AVGO is at $520.", ["AVGO is at $520."])
-
-        with patch("summarizer.llm_client._stream_and_buffer", side_effect=side_effect):
+                return _mock_round("<tool=web_search>AVGO stock price</tool>", ["<tool=web_search>AVGO stock price</tool>"])()
+            return _mock_round("AVGO is at $520.", ["AVGO is at $520."])()
+        with patch("summarizer.llm_client._stream_agent_round", side_effect=side_effect):
             with patch("summarizer.llm_client.execute_tool", return_value="Search results about AVGO"):
                 events = list(agent_chat(
                     [{"role": "user", "content": "What is AVGO price?"}],
@@ -184,8 +194,8 @@ class TestAgentChat:
     def test_agent_preserves_history(self, mock_posts):
         from summarizer.llm_client import agent_chat
 
-        with patch("summarizer.llm_client._stream_and_buffer") as mock_call:
-            mock_call.return_value = ("Reply", ["Reply"])
+        mock = MagicMock(side_effect=_mock_round("Reply", ["Reply"]))
+        with patch("summarizer.llm_client._stream_agent_round", mock):
             messages = [
                 {"role": "user", "content": "First"},
                 {"role": "assistant", "content": "Answer"},
@@ -193,7 +203,7 @@ class TestAgentChat:
             ]
             list(agent_chat(messages, model="test/model"))
 
-            call_args = mock_call.call_args[0]
+            call_args = mock.call_args[0]
             # system + 3 messages
             assert len(call_args[0]) == 4
 
@@ -201,9 +211,8 @@ class TestAgentChat:
         from summarizer.llm_client import agent_chat, ToolEvent
 
         def always_tool(messages, model, max_tokens):
-            return ("<tool=web_search>more</tool>", ["<tool=web_search>more</tool>"])
-
-        with patch("summarizer.llm_client._stream_and_buffer", side_effect=always_tool):
+            return _mock_round("<tool=web_search>more</tool>", ["<tool=web_search>more</tool>"])()
+        with patch("summarizer.llm_client._stream_agent_round", side_effect=always_tool):
             with patch("summarizer.llm_client.execute_tool", return_value="results"):
                 events = list(agent_chat([], model="test/model", max_rounds=3))
                 tool_events = [e for e in events if isinstance(e, ToolEvent)]

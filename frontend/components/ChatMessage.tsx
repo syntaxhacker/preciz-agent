@@ -2,10 +2,11 @@
 
 import type { UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import SparklesIcon from "./SparklesIcon";
 import Shimmer from "./Shimmer";
-import { useState, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 
 interface Props {
   msg: UIMessage;
@@ -20,7 +21,11 @@ function textContent(msg: UIMessage): string {
 }
 
 function stripSuggestions(text: string): string {
-  return text.replace(/<!--\s*SUGGESTIONS:\s*\[[\s\S]*?\]\s*-->/g, "").trim();
+  const idx = text.indexOf("<!-- SUGGESTIONS:");
+  if (idx === -1) return text;
+  const end = text.indexOf("-->", idx);
+  if (end === -1) return text.substring(0, idx).trim();
+  return (text.substring(0, idx) + text.substring(end + 3)).trim();
 }
 
 function hasToolParts(msg: UIMessage): boolean {
@@ -109,7 +114,7 @@ function StatusBadge({ state }: { state: string }) {
   );
 }
 
-function ToolPart({ p }: { p: any }) {
+const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
   const [open, setOpen] = useState(false);
   const state = p.state ?? "input-available";
   const toolName = p.toolName ?? p.type?.replace("tool-", "") ?? "tool";
@@ -127,10 +132,13 @@ function ToolPart({ p }: { p: any }) {
       : p.output
         ? JSON.stringify(p.output, null, 2)
         : "";
-  const redditPosts =
-    !isError && toolName.startsWith("reddit") && typeof p.output === "string"
-      ? parseRedditPosts(p.output)
-      : [];
+  const redditPosts = useMemo(
+    () =>
+      !isError && toolName.startsWith("reddit") && typeof p.output === "string"
+        ? parseRedditPosts(p.output)
+        : [],
+    [p.output, toolName, isError]
+  );
 
   return (
     <div
@@ -286,7 +294,7 @@ function ToolPart({ p }: { p: any }) {
                   }}
                 >
                   <div className="markdown-content" style={{ fontSize: "0.7rem" }}>
-                    {displayOutput.length > 2000 ? <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{displayOutput}</ReactMarkdown>}
+                    {displayOutput.length > 2000 ? <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{displayOutput}</ReactMarkdown>}
                   </div>
                 </div>
               )}
@@ -296,19 +304,16 @@ function ToolPart({ p }: { p: any }) {
       )}
     </div>
   );
-}
+});
 
-export default function ChatMessage({ msg, isLoading }: Props) {
-  useEffect(() => {
-    const textParts = msg.parts.filter(p => p.type === "text");
-    console.log(`[ChatMessage] role=${msg.role} parts=${msg.parts.length} textParts=${textParts.length} textLen=${textParts.reduce((a, b) => a + (b as any).text?.length || 0, 0)}`, 
-      msg.parts.map(p => ({ type: p.type, k: (p as any).key, toolCallId: (p as any).toolCallId })));
-  }, [msg.parts]);
-
+export default React.memo(function ChatMessage({ msg, isLoading }: Props) {
   const isUser = msg.role === "user";
   const isAssistant = msg.role === "assistant";
-  const text = stripSuggestions(textContent(msg));
-  const tools = msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-"));
+  const text = useMemo(() => stripSuggestions(textContent(msg)), [msg.parts]);
+  const tools = useMemo(
+    () => msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-")),
+    [msg.parts]
+  );
   const hasTools = tools.length > 0;
   const isThinking = isAssistant && isLoading && !text && !hasTools;
   const isSynthesizing = isAssistant && isLoading && hasTools && !text;
@@ -364,7 +369,53 @@ export default function ChatMessage({ msg, isLoading }: Props) {
           }}
         >
           <div className="markdown-content">
-            <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Tool result message (saved sessions)
+  const isTool = (msg as any).role === "tool";
+  if (isTool) {
+    return (
+      <div className="message-fade-in" style={{ width: "100%" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: "0.75rem" }}>
+          {/* Tool icon */}
+          <div
+            style={{
+              width: 28,
+              height: 28,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "var(--radius)",
+              background: "var(--muted)",
+              color: "var(--muted-foreground)",
+              border: `1px solid var(--border)`,
+              flexShrink: 0,
+            }}
+          >
+            <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </div>
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            {tools.map((p: any, i) => (
+              <ToolPart key={p.toolCallId ?? i} p={p} />
+            ))}
+            {!hasTools && text && (
+              <div className="markdown-content">
+                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+              </div>
+            )}
+            {!hasTools && !text && (
+              <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", fontStyle: "italic" }}>
+                Tool result unavailable
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -411,11 +462,11 @@ export default function ChatMessage({ msg, isLoading }: Props) {
           {/* Text content */}
           {text && (
             <div className="markdown-content">
-              <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
             </div>
           )}
         </div>
       </div>
     </div>
   );
-}
+});

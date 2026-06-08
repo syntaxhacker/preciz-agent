@@ -42,7 +42,7 @@ export interface Routine {
   last_run: string | null;
   next_run: string | null;
   created_at: string;
-  results: { ran_at: string; summary: string }[];
+  results: { ran_at: string; summary: string; session_id?: string }[];
 }
 
 export interface RoutineSuggestion {

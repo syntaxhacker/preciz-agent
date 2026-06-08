@@ -1,6 +1,7 @@
 import os
 import json
 import tempfile
+from datetime import datetime, timezone, timedelta
 
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
@@ -96,13 +97,22 @@ def load_routine(routine_id):
 def list_routines():
     os.makedirs(ROUTINES_DIR, exist_ok=True)
     routines = []
+    now = datetime.now(timezone.utc)
     for fname in os.listdir(ROUTINES_DIR):
         if fname.endswith(".json"):
             try:
                 with open(os.path.join(ROUTINES_DIR, fname)) as f:
                     r = json.load(f)
-                    routines.append(r)
-            except (json.JSONDecodeError, KeyError):
+                if r.get("enabled", False):
+                    interval = r.get("interval_minutes", 60)
+                    next_iso = r.get("next_run")
+                    if not next_iso:
+                        base = r.get("last_run") or r.get("created_at")
+                        if base:
+                            next_dt = datetime.fromisoformat(base) + timedelta(minutes=interval)
+                            r["next_run"] = next_dt.isoformat()
+                routines.append(r)
+            except (json.JSONDecodeError, KeyError, ValueError):
                 continue
     routines.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return routines

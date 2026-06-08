@@ -11,21 +11,28 @@ import type { UIMessage } from "ai";
 
 interface Props {
   sessionId?: string | null;
+  model: string;
   pendingRoutinePrompt?: string | null;
   onPromptConsumed?: () => void;
+  apiOk?: boolean | null;
+  onCheckApi?: () => void;
+  onSessionReady?: (id: string) => void;
 }
 
-const SUGGESTION_RE = /<!--\s*SUGGESTIONS:\s*(\[[\s\S]*?\])\s*-->/;
 
 function textFromParts(parts: UIMessage["parts"]): string {
   return parts.filter(p => p.type === "text").map(p => (p as any).text).join("");
 }
 
 function stripSuggestions(text: string): string {
-  return text.replace(SUGGESTION_RE, "").trim();
+  const idx = text.indexOf("<!-- SUGGESTIONS:");
+  if (idx === -1) return text;
+  const end = text.indexOf("-->", idx);
+  if (end === -1) return text.substring(0, idx).trim();
+  return (text.substring(0, idx) + text.substring(end + 3)).trim();
 }
 
-export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromptConsumed }: Props) {
+export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, onPromptConsumed, apiOk, onCheckApi, onSessionReady }: Props) {
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -33,10 +40,19 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
   const chat = useChat({
     ...(sessionId != null ? { id: sessionId } : {}),
     transport: new DefaultChatTransport({
-      body: { model: "openrouter/owl-alpha", max_rounds: 12 },
+      body: { model, max_rounds: 12 },
     }),
     onError: (err) => console.error("useChat error:", err),
   });
+
+  // Notify parent when a new session ID is generated (first auto-save)
+  const sessionIdNotified = useRef(false);
+  useEffect(() => {
+    if (!sessionId && chat.id && !sessionIdNotified.current && chat.messages.length > 0 && chat.status === "ready") {
+      sessionIdNotified.current = true;
+      onSessionReady?.(chat.id);
+    }
+  }, [sessionId, chat.id, chat.messages.length, chat.status, onSessionReady]);
 
   // Load session data on mount
   const sessionLoaded = useRef(false);
@@ -46,12 +62,50 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
       import("@/lib/api").then((api) =>
         api.fetchSession(sessionId).then((data) => {
           if (data?.messages?.length) {
-            const msgs: UIMessage[] = data.messages.map((m: any, i: number) => ({
-              id: `msg_${i}`,
-              role: m.role,
-              parts: [{ type: "text", text: m.content || "" }],
-            }));
-            console.log("[DUBUG] session loaded", sessionId, "msgs:", msgs.length, msgs.map(m => ({ id: m.id, role: m.role, textLen: (m.parts[0] as any)?.text?.length })));
+            const raw: UIMessage[] = data.messages.map((m: any, i: number) => {
+              if (m.role === "tool_result" || (m.role === "tool" && (m.tool || m.input))) {
+                const toolType = `tool-${m.tool || "tool"}`;
+                return {
+                  id: `msg_${i}`,
+                  role: "tool" as "user" | "assistant" | "tool" | "system" | "function",
+                  parts: [{
+                    type: toolType,
+                    toolCallId: `saved_${i}`,
+                    toolName: m.tool || "tool",
+                    input: m.input || "",
+                    output: m.content || "",
+                    state: "output-available" as const,
+                  }],
+                } as UIMessage;
+              }
+              return {
+                id: `msg_${i}`,
+                role: m.role,
+                parts: [{ type: "text", text: m.content || "" }],
+              } as UIMessage;
+            });
+            // Merge trailing tool messages back into their preceding assistant
+            const msgs: UIMessage[] = [];
+            for (let i = 0; i < raw.length; i++) {
+              const m = raw[i];
+              if ((m as any).role === "assistant") {
+                const merged = {
+                  id: m.id,
+                  role: "assistant" as const,
+                  parts: [...m.parts],
+                };
+                let j = i + 1;
+                while (j < raw.length && (raw[j] as any).role === "tool") {
+                  merged.parts.push(...raw[j].parts);
+                  j++;
+                }
+                msgs.push(merged as any as UIMessage);
+                i = j - 1;
+              } else {
+                msgs.push(m);
+              }
+            }
+            console.log("[DUBUG] session loaded", sessionId, "msgs:", msgs.length, msgs.map(m => ({ id: m.id, role: m.role, parts: m.parts.map((p: any) => ({ type: p.type, hasInput: !!(p as any).input, hasOutput: !!(p as any).output, textLen: (p as any).text?.length })) })));
             chat.setMessages(msgs);
           }
         })
@@ -76,27 +130,42 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
       const textParts = last.parts.filter(p => p.type === "text");
       const textLen = textParts.reduce((a: number, b: any) => a + (b.text?.length || 0), 0);
       console.log("[DUBUG] auto-save", chat.id, "msgs:", msgLen, "last textParts:", textParts.length, "textLen:", textLen, "doubled?", textParts.length > 1 ? "YES" : "no");
+      const toToolResult = (p: any) => ({
+        role: "tool_result" as const,
+        tool: p.toolName ?? p.type?.replace("tool-", "") ?? "tool",
+        input: typeof p.input === "string" ? p.input : JSON.stringify(p.input ?? ""),
+        content: p.output !== undefined ? (typeof p.output === "string" ? p.output : JSON.stringify(p.output)) : "",
+      });
       const isToolPart = (p: any) => p.type === "dynamic-tool" || p.type.startsWith("tool-");
       const flatMessages = chat.messages.flatMap(m => {
+        const role = (m as any).role as string;
+        if (role === "tool" && m.parts.some(isToolPart)) {
+          return m.parts.filter(isToolPart).map(toToolResult);
+        }
         if (m.role === "assistant" && m.parts.some(isToolPart)) {
-          const text = stripSuggestions(textFromParts(m.parts));
-          const toolMsgs = m.parts.filter(isToolPart).map((p: any) => ({
-            role: "tool_result" as const,
-            tool: p.toolName ?? p.type?.replace("tool-", "") ?? "tool",
-            input: typeof p.input === "string" ? p.input : JSON.stringify(p.input ?? ""),
-            content: p.output !== undefined ? (typeof p.output === "string" ? p.output : JSON.stringify(p.output)) : "",
-          }));
-          return text ? [{ role: "assistant", content: text }, ...toolMsgs] : toolMsgs;
+          console.log("[DUBUG] interleave save — parts:", m.parts.map((p: any) => ({ type: p.type, isTool: isToolPart(p) })));
+          const result: any[] = [];
+          let buf = "";
+          for (const p of m.parts) {
+            if (isToolPart(p)) {
+              if (buf) { result.push({ role: "assistant", content: buf }); buf = ""; }
+              result.push(toToolResult(p as any));
+            } else if (p.type === "text") {
+              buf += (p as any).text || "";
+            }
+          }
+          if (buf) { result.push({ role: "assistant", content: buf }); }
+          return result.length > 0 ? result : [{ role: "assistant", content: "" }];
         }
         return [{
           role: m.role,
-          content: m.role === "assistant" ? stripSuggestions(textFromParts(m.parts)) : textFromParts(m.parts),
+          content: textFromParts(m.parts),
         }];
       });
       saveSession({
         id: chat.id,
         title: text.slice(0, 50) || "Chat",
-        model: "openrouter/owl-alpha",
+        model,
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
         messages: flatMessages,
@@ -104,23 +173,29 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
     }
   }, [msgStatus, msgLen]);
 
+  const lastSuggestionMsgId = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    const last = chat.messages[chat.messages.length - 1];
-    if (!last) { setSuggestions([]); return; }
-    if (last.role === "assistant") {
-      const text = textFromParts(last.parts);
-      try {
-        const m = text.match(SUGGESTION_RE);
-        if (m) {
-          const parsed = JSON.parse(m[1]);
-          setSuggestions(Array.isArray(parsed) ? parsed : []);
-          return;
-        }
-      } catch {}
-      setSuggestions([]);
-    } else {
-      setSuggestions([]);
+    const last = chat.messages[chat.messages.length - 1] as any;
+    if (!last || last.role !== "assistant") { setSuggestions([]); return; }
+    if (last.id === lastSuggestionMsgId.current) return;
+    const text = textFromParts(last.parts);
+    const idx = text.lastIndexOf("<!-- SUGGESTIONS:");
+    if (idx !== -1) {
+      const start = text.indexOf("[", idx);
+      const end = text.indexOf("]", start);
+      if (start !== -1 && end !== -1) {
+        try {
+          const parsed = JSON.parse(text.substring(start, end + 1));
+          if (Array.isArray(parsed)) {
+            setSuggestions(parsed);
+            lastSuggestionMsgId.current = last.id;
+            return;
+          }
+        } catch {}
+      }
     }
+    setSuggestions([]);
   }, [msgLen, lastMsgId]);
 
   const isSendingRef = useRef(false);
@@ -244,6 +319,38 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
           flexShrink: 0,
         }}
       >
+        {apiOk === false && (
+          <div
+            style={{
+              maxWidth: "50rem",
+              margin: "0 auto 0.75rem",
+              padding: "0.75rem 1rem",
+              borderRadius: "var(--radius)",
+              background: "oklch(0.7 0.15 25 / 0.1)",
+              border: `1px solid oklch(0.7 0.15 25 / 0.2)`,
+              fontSize: "0.8rem",
+              color: "var(--destructive)",
+              textAlign: "center",
+            }}
+          >
+            ⚠ Server offline. Check that the API is running on port 8000.
+            <button
+              onClick={onCheckApi}
+              style={{
+                marginLeft: "0.5rem",
+                padding: "0.2rem 0.5rem",
+                borderRadius: "0.3rem",
+                border: "1px solid oklch(0.7 0.15 25 / 0.3)",
+                background: "transparent",
+                color: "var(--destructive)",
+                cursor: "pointer",
+                fontSize: "0.75rem",
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
         <div
           style={{
             maxWidth: "50rem",
@@ -254,6 +361,8 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
             boxShadow: isLoading ? "var(--shadow-composer-focus)" : "var(--shadow-composer)",
             transition: "box-shadow 0.2s",
             overflow: "hidden",
+            opacity: apiOk === false ? 0.5 : 1,
+            pointerEvents: apiOk === false ? "none" : undefined,
           }}
         >
           <textarea
@@ -261,8 +370,8 @@ export default function ChatContainer({ sessionId, pendingRoutinePrompt, onPromp
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="What would you like to know?"
-            disabled={isLoading}
+            placeholder={apiOk === false ? "Server offline..." : "What would you like to know?"}
+            disabled={isLoading || apiOk === false}
             rows={1}
             style={{
               width: "100%",
