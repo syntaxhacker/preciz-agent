@@ -73,6 +73,16 @@ export async function runRoutine(id: string, model?: string): Promise<any> {
   return r.json();
 }
 
+export async function suggestRoutinePrompt(id: string): Promise<{ prompt: string }> {
+  const r = await fetch(`${API}/sessions/${id}/suggest-prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!r.ok) throw new Error("Failed to suggest prompt");
+  return r.json();
+}
+
 export async function healthCheck(): Promise<{ status: string; searxng: boolean }> {
   const r = await fetch(`${API}/health`);
   if (!r.ok) return { status: "error", searxng: false };

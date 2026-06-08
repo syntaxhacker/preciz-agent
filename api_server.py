@@ -7,6 +7,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from openai import OpenAI
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
@@ -42,11 +43,14 @@ class RoutineRun(BaseModel):
 class BatchDeleteRequest(BaseModel):
     ids: list[str]
 
+class SuggestPromptRequest(BaseModel):
+    model: Optional[str] = None
+
 # ── SSE Chat Streaming ──────────────────────────────────────────────────────
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
 from summarizer.model_utils import get_free_models
-from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine
+from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine, build_routine_prompt_context
 from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
 
@@ -176,6 +180,38 @@ def save_session_api(data: dict):
     save_session(data)
     suggestion = analyze_session_for_routine(data)
     return {"ok": True, "routine_suggestion": suggestion}
+
+@app.post("/api/sessions/{session_id}/suggest-prompt")
+async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
+    session = load_session(session_id)
+    if not session:
+        raise HTTPException(404, "Session not found")
+    context = build_routine_prompt_context(session)
+    model = body.model or load_memory().get("last_model", "openrouter/owl-alpha")
+    system_prompt = (
+        "You are a routine prompt generator. Given a conversation history, "
+        "write a concise autonomous routine prompt (under 200 words) that tells "
+        "an AI agent what to research, which tools to use, and what to report. "
+        "Use simple numbered steps. Output ONLY the prompt, no extra text."
+    )
+    try:
+        client = OpenAI(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+        )
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Generate a routine prompt from this conversation:\n\n{context}"},
+            ],
+            temperature=0.3,
+            max_tokens=300,
+        )
+        prompt = resp.choices[0].message.content.strip()
+    except Exception as e:
+        prompt = f"Error generating prompt: {e}"
+    return {"prompt": prompt}
 
 # ── Routines ────────────────────────────────────────────────────────────────
 

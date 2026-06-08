@@ -130,3 +130,19 @@ def analyze_session_for_routine(session: dict) -> dict:
         "tool_call_count": tool_call_count,
         "suggested_prompt": first_user_msg if qualifies else "",
     }
+
+def build_routine_prompt_context(session: dict) -> str:
+    messages = session.get("messages", [])
+    user_msgs = []
+    tool_types = set()
+    for m in messages:
+        if m.get("role") == "user":
+            user_msgs.append(m.get("content", ""))
+        elif m.get("role") == "tool_result":
+            tool_types.add(m.get("tool", ""))
+    context = "User messages:\n"
+    for i, msg in enumerate(user_msgs):
+        context += f"{i+1}. {msg[:200]}\n"
+    if tool_types:
+        context += f"\nTools used: {', '.join(sorted(tool_types))}"
+    return context

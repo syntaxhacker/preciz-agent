@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck, createRoutine } from "@/lib/api";
+import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare, X } from "lucide-react";
 
@@ -18,6 +18,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
   const [searxngOk, setSearxngOk] = useState<boolean | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
+  const [suggesting, setSuggesting] = useState<string | null>(null);
   const animateRef = useRef(true);
 
   const load = useCallback(async () => {
@@ -315,7 +316,17 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
               </button>
               {s.routine_eligible && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); setRoutineForm({ sessionId: s.id, name: s.title, prompt: s.title, interval: 60 }); }}
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    setSuggesting(s.id);
+                    try {
+                      const res = await suggestRoutinePrompt(s.id);
+                      setRoutineForm({ sessionId: s.id, name: s.title, prompt: res.prompt, interval: 60 });
+                    } catch {
+                      setRoutineForm({ sessionId: s.id, name: s.title, prompt: s.title, interval: 60 });
+                    }
+                    setSuggesting(null);
+                  }}
                   style={{
                     background: "transparent",
                     border: "none",
@@ -331,7 +342,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                   onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.7"; }}
                   title="Create routine from session"
                 >
-                  ✨
+                  {suggesting === s.id ? "⏳" : "✨"}
                 </button>
               )}
               <button
@@ -381,6 +392,22 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         SearXNG {searxngOk === null ? "checking..." : searxngOk ? "connected" : "disconnected"}
       </div>
 
+      {suggesting && (
+        <div
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            zIndex: 1000, gap: "1rem",
+          }}
+        >
+          <div style={{
+            width: 32, height: 32, borderRadius: "50%",
+            border: "3px solid #333", borderTopColor: "#5b9aff",
+            animation: "spin 0.8s linear infinite",
+          }} />
+          <span style={{ color: "#ccc", fontSize: "0.85rem" }}>Generating routine prompt...</span>
+        </div>
+      )}
       {routineForm && (
         <div
           style={{
@@ -409,6 +436,18 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                 width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.75rem",
                 borderRadius: "0.3rem", border: "1px solid var(--border)",
                 background: "#111", color: "#eee", fontSize: "0.85rem",
+              }}
+            />
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Prompt</label>
+            <textarea
+              value={routineForm.prompt}
+              onChange={(e) => setRoutineForm({ ...routineForm, prompt: e.target.value })}
+              rows={6}
+              style={{
+                width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.75rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.85rem", resize: "vertical",
+                fontFamily: "inherit",
               }}
             />
             <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Run every</label>
@@ -442,7 +481,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                 onClick={async () => {
                   await createRoutine({
                     name: routineForm.name,
-                    prompt: routineForm.name,
+                    prompt: routineForm.prompt,
                     interval_minutes: routineForm.interval,
                   });
                   setRoutineForm(null);
