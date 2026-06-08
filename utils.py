@@ -111,3 +111,22 @@ def delete_routine(routine_id):
     path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
     if os.path.exists(path):
         os.remove(path)
+
+ROUTINE_MIN_MESSAGES = 5
+
+def analyze_session_for_routine(session: dict) -> dict:
+    messages = session.get("messages", [])
+    msg_count = len(messages)
+    tool_call_count = sum(1 for m in messages if m.get("role") == "tool_result")
+    first_user_msg = ""
+    for m in messages:
+        if m.get("role") == "user":
+            first_user_msg = m.get("content", "")
+            break
+    qualifies = msg_count >= ROUTINE_MIN_MESSAGES and tool_call_count >= 1
+    return {
+        "qualifies": qualifies,
+        "message_count": msg_count,
+        "tool_call_count": tool_call_count,
+        "suggested_prompt": first_user_msg if qualifies else "",
+    }

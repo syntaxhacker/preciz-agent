@@ -46,7 +46,7 @@ class BatchDeleteRequest(BaseModel):
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
 from summarizer.model_utils import get_free_models
-from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions
+from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine
 from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
 
@@ -140,7 +140,14 @@ def list_models():
 
 @app.get("/api/sessions")
 def list_sessions_api():
-    return {"sessions": list_sessions()}
+    sessions = list_sessions()
+    for s in sessions:
+        full = load_session(s["id"])
+        if full:
+            s["routine_eligible"] = analyze_session_for_routine(full)["qualifies"]
+        else:
+            s["routine_eligible"] = False
+    return {"sessions": sessions}
 
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str):
@@ -167,7 +174,8 @@ def save_session_api(data: dict):
         first_100 = c[:100].replace("\n", "\\n")
         print(f"[DUBUG] save_session {data.get('id','?')} msg[{i}] role={m.get('role')} content_len={len(c)} start={first_100[:60]}")
     save_session(data)
-    return {"ok": True}
+    suggestion = analyze_session_for_routine(data)
+    return {"ok": True, "routine_suggestion": suggestion}
 
 # ── Routines ────────────────────────────────────────────────────────────────
 

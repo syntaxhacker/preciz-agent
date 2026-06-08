@@ -24,6 +24,7 @@ export interface SessionSummary {
   title: string;
   created: string;
   updated: string;
+  routine_eligible?: boolean;
 }
 
 export interface ModelInfo {
@@ -42,6 +43,13 @@ export interface Routine {
   next_run: string | null;
   created_at: string;
   results: { ran_at: string; summary: string }[];
+}
+
+export interface RoutineSuggestion {
+  qualifies: boolean;
+  message_count: number;
+  tool_call_count: number;
+  suggested_prompt: string;
 }
 
 export const TOOL_EMOJI: Record<string, string> = {

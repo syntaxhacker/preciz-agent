@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck } from "@/lib/api";
+import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck, createRoutine } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare, X } from "lucide-react";
 
@@ -17,6 +17,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [searxngOk, setSearxngOk] = useState<boolean | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
   const animateRef = useRef(true);
 
   const load = useCallback(async () => {
@@ -312,6 +313,27 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                 <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
                 {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
               </button>
+              {s.routine_eligible && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); setRoutineForm({ sessionId: s.id, name: s.title, prompt: s.title, interval: 60 }); }}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "#ffd700",
+                    cursor: "pointer",
+                    padding: "0.3rem 0.2rem",
+                    fontSize: "0.85rem",
+                    opacity: 0.7,
+                    transition: "opacity 0.15s",
+                    lineHeight: 1,
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.7"; }}
+                  title="Create routine from session"
+                >
+                  ✨
+                </button>
+              )}
               <button
                 onClick={() => handleDelete(s.id)}
                 style={{
@@ -358,6 +380,84 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         />
         SearXNG {searxngOk === null ? "checking..." : searxngOk ? "connected" : "disconnected"}
       </div>
+
+      {routineForm && (
+        <div
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            zIndex: 1000,
+          }}
+          onClick={() => setRoutineForm(null)}
+        >
+          <div
+            style={{
+              background: "#1a1a1a", border: "1px solid var(--border)",
+              borderRadius: "0.5rem", padding: "1.5rem", width: "24rem",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: "0 0 1rem", fontSize: "0.95rem", color: "#eee" }}>
+              ⚡ Create Routine
+            </h3>
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Name</label>
+            <input
+              type="text" value={routineForm.name}
+              onChange={(e) => setRoutineForm({ ...routineForm, name: e.target.value })}
+              style={{
+                width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.75rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.85rem",
+              }}
+            />
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Run every</label>
+            <select
+              value={routineForm.interval}
+              onChange={(e) => setRoutineForm({ ...routineForm, interval: Number(e.target.value) })}
+              style={{
+                width: "100%", padding: "0.35rem", marginBottom: "1rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.8rem",
+              }}
+            >
+              <option value={15}>Every 15 min</option>
+              <option value={30}>Every 30 min</option>
+              <option value={60}>Every 1 hour</option>
+              <option value={120}>Every 2 hours</option>
+              <option value={240}>Every 4 hours</option>
+              <option value={480}>Every 8 hours</option>
+            </select>
+            <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
+              <button
+                onClick={() => setRoutineForm(null)}
+                style={{
+                  padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
+                  background: "transparent", color: "#aaa", cursor: "pointer", fontSize: "0.8rem",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  await createRoutine({
+                    name: routineForm.name,
+                    prompt: routineForm.name,
+                    interval_minutes: routineForm.interval,
+                  });
+                  setRoutineForm(null);
+                }}
+                style={{
+                  padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "none",
+                  background: "#5b9aff", color: "#fff", cursor: "pointer", fontSize: "0.8rem",
+                }}
+              >
+                ✨ Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

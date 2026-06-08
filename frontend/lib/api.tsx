@@ -1,4 +1,4 @@
-import type { SessionSummary, ModelInfo, Routine } from "@/types";
+import type { SessionSummary, ModelInfo, Routine, RoutineSuggestion } from "@/types";
 
 const API = "/api";
 
@@ -21,12 +21,13 @@ export async function fetchSession(id: string): Promise<any> {
   return r.json();
 }
 
-export async function saveSession(session: any): Promise<void> {
-  await fetch(`${API}/sessions/save`, {
+export async function saveSession(session: any): Promise<{ ok: boolean; routine_suggestion?: RoutineSuggestion }> {
+  const r = await fetch(`${API}/sessions/save`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(session),
   });
+  return r.json();
 }
 
 export async function deleteSession(id: string): Promise<void> {
