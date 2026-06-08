@@ -74,16 +74,30 @@ export default function ChatContainer({ sessionId }: Props) {
       const textParts = last.parts.filter(p => p.type === "text");
       const textLen = textParts.reduce((a: number, b: any) => a + (b.text?.length || 0), 0);
       console.log("[DUBUG] auto-save", chat.id, "msgs:", msgLen, "last textParts:", textParts.length, "textLen:", textLen, "doubled?", textParts.length > 1 ? "YES" : "no");
+      const isToolPart = (p: any) => p.type === "dynamic-tool" || p.type.startsWith("tool-");
+      const flatMessages = chat.messages.flatMap(m => {
+        if (m.role === "assistant" && m.parts.some(isToolPart)) {
+          const text = stripSuggestions(textFromParts(m.parts));
+          const toolMsgs = m.parts.filter(isToolPart).map((p: any) => ({
+            role: "tool_result" as const,
+            tool: p.toolName ?? p.type?.replace("tool-", "") ?? "tool",
+            input: typeof p.input === "string" ? p.input : JSON.stringify(p.input ?? ""),
+            content: p.output !== undefined ? (typeof p.output === "string" ? p.output : JSON.stringify(p.output)) : "",
+          }));
+          return text ? [{ role: "assistant", content: text }, ...toolMsgs] : toolMsgs;
+        }
+        return [{
+          role: m.role,
+          content: m.role === "assistant" ? stripSuggestions(textFromParts(m.parts)) : textFromParts(m.parts),
+        }];
+      });
       saveSession({
         id: chat.id,
         title: text.slice(0, 50) || "Chat",
         model: "openrouter/owl-alpha",
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
-        messages: chat.messages.map(m => ({
-          role: m.role,
-          content: m.role === "assistant" ? stripSuggestions(textFromParts(m.parts)) : textFromParts(m.parts),
-        })),
+        messages: flatMessages,
       }).catch(() => {});
     }
   }, [msgStatus, msgLen]);
