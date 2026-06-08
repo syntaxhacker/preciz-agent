@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -189,10 +190,12 @@ async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
     context = build_routine_prompt_context(session)
     model = body.model or load_memory().get("last_model", "openrouter/owl-alpha")
     system_prompt = (
-        "You are a routine prompt generator. Given a conversation history, "
-        "write a concise autonomous routine prompt (under 200 words) that tells "
-        "an AI agent what to research, which tools to use, and what to report. "
-        "Use simple numbered steps. Output ONLY the prompt, no extra text."
+        "You generate routine prompts. Given a conversation, write a short routine prompt "
+        "(under 200 words) telling an AI what to research, which tools to use, what to report. "
+        "Use plain text with numbered steps. "
+        "Do NOT use markdown (** bold, headers, etc). "
+        "Do NOT include any labels like 'Routine Prompt:' or 'Prompt:'. "
+        "Do NOT wrap in quotes. Output ONLY the prompt text, nothing else."
     )
     try:
         client = OpenAI(
@@ -209,6 +212,9 @@ async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
             max_tokens=300,
         )
         prompt = resp.choices[0].message.content.strip()
+        prompt = re.sub(r'^[\*\s]*(Routine Prompt|Prompt)[:\s]*[\*\s]*', '', prompt, flags=re.IGNORECASE)
+        prompt = re.sub(r'\*\*', '', prompt)
+        prompt = prompt.strip()
     except Exception as e:
         prompt = f"Error generating prompt: {e}"
     return {"prompt": prompt}
