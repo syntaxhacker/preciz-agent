@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import utils
-from utils import save_session, load_session, list_sessions, delete_session
+from utils import save_session, load_session, list_sessions, delete_session, analyze_session_for_routine
 
 
 @pytest.fixture(autouse=True)
@@ -73,3 +73,71 @@ class TestListSessions:
         sessions = list_sessions()
         assert len(sessions) == 1
         assert sessions[0]["id"] == "good"
+
+
+class TestAnalyzeSessionForRoutine:
+    """Tests for analyze_session_for_routine() — session-to-routine eligibility."""
+
+    def _session(self, n_msgs: int, n_tool_calls: int, first_user: str = "Hello") -> dict:
+        msgs = []
+        for i in range(n_msgs):
+            if i == 0:
+                msgs.append({"role": "user", "content": first_user})
+            elif i <= n_tool_calls:
+                msgs.append({"role": "tool_result", "tool": "web_search", "content": "results", "input": "query"})
+            else:
+                msgs.append({"role": "assistant", "content": f"Response {i}"})
+        return {"id": "test", "messages": msgs}
+
+    def test_below_threshold_no_tool_calls(self):
+        result = analyze_session_for_routine(self._session(3, 0))
+        assert result["qualifies"] is False
+
+    def test_below_threshold_with_tool_call(self):
+        result = analyze_session_for_routine(self._session(4, 1))
+        assert result["qualifies"] is False
+
+    def test_at_threshold_no_tool_call(self):
+        result = analyze_session_for_routine(self._session(5, 0))
+        assert result["qualifies"] is False
+
+    def test_at_threshold_with_tool_call(self):
+        result = analyze_session_for_routine(self._session(5, 1))
+        assert result["qualifies"] is True
+
+    def test_above_threshold_multiple_tool_calls(self):
+        result = analyze_session_for_routine(self._session(10, 3))
+        assert result["qualifies"] is True
+        assert result["message_count"] == 10
+        assert result["tool_call_count"] == 3
+
+    def test_suggested_prompt_is_first_user_message(self):
+        result = analyze_session_for_routine(self._session(5, 2, first_user="What is the market trend?"))
+        assert result["qualifies"] is True
+        assert result["suggested_prompt"] == "What is the market trend?"
+
+    def test_suggested_prompt_empty_when_not_qualifying(self):
+        result = analyze_session_for_routine(self._session(3, 0))
+        assert result["qualifies"] is False
+        assert result["suggested_prompt"] == ""
+
+    def test_counts_tool_results_only(self):
+        msgs = [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello"},
+            {"role": "user", "content": "Search something"},
+            {"role": "tool_result", "tool": "web_search", "content": "res", "input": "q"},
+            {"role": "assistant", "content": "Here are results"},
+            {"role": "user", "content": "More"},
+        ]
+        result = analyze_session_for_routine({"id": "t", "messages": msgs})
+        assert result["qualifies"] is True  # 6 msgs ≥5, 1 tool_call ≥1
+        assert result["message_count"] == 6
+        assert result["tool_call_count"] == 1
+
+    def test_empty_session(self):
+        result = analyze_session_for_routine({"id": "empty", "messages": []})
+        assert result["qualifies"] is False
+        assert result["message_count"] == 0
+        assert result["tool_call_count"] == 0
+        assert result["suggested_prompt"] == ""

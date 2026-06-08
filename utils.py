@@ -1,6 +1,7 @@
 import os
 import json
 import tempfile
+from datetime import datetime, timezone, timedelta
 
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
@@ -96,13 +97,22 @@ def load_routine(routine_id):
 def list_routines():
     os.makedirs(ROUTINES_DIR, exist_ok=True)
     routines = []
+    now = datetime.now(timezone.utc)
     for fname in os.listdir(ROUTINES_DIR):
         if fname.endswith(".json"):
             try:
                 with open(os.path.join(ROUTINES_DIR, fname)) as f:
                     r = json.load(f)
-                    routines.append(r)
-            except (json.JSONDecodeError, KeyError):
+                if r.get("enabled", False):
+                    interval = r.get("interval_minutes", 60)
+                    next_iso = r.get("next_run")
+                    if not next_iso:
+                        base = r.get("last_run") or r.get("created_at")
+                        if base:
+                            next_dt = datetime.fromisoformat(base) + timedelta(minutes=interval)
+                            r["next_run"] = next_dt.isoformat()
+                routines.append(r)
+            except (json.JSONDecodeError, KeyError, ValueError):
                 continue
     routines.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return routines
@@ -111,3 +121,38 @@ def delete_routine(routine_id):
     path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
     if os.path.exists(path):
         os.remove(path)
+
+ROUTINE_MIN_MESSAGES = 5
+
+def analyze_session_for_routine(session: dict) -> dict:
+    messages = session.get("messages", [])
+    msg_count = len(messages)
+    tool_call_count = sum(1 for m in messages if m.get("role") == "tool_result")
+    first_user_msg = ""
+    for m in messages:
+        if m.get("role") == "user":
+            first_user_msg = m.get("content", "")
+            break
+    qualifies = msg_count >= ROUTINE_MIN_MESSAGES and tool_call_count >= 1
+    return {
+        "qualifies": qualifies,
+        "message_count": msg_count,
+        "tool_call_count": tool_call_count,
+        "suggested_prompt": first_user_msg if qualifies else "",
+    }
+
+def build_routine_prompt_context(session: dict) -> str:
+    messages = session.get("messages", [])
+    user_msgs = []
+    tool_types = set()
+    for m in messages:
+        if m.get("role") == "user":
+            user_msgs.append(m.get("content", ""))
+        elif m.get("role") == "tool_result":
+            tool_types.add(m.get("tool", ""))
+    context = "User messages:\n"
+    for i, msg in enumerate(user_msgs):
+        context += f"{i+1}. {msg[:200]}\n"
+    if tool_types:
+        context += f"\nTools used: {', '.join(sorted(tool_types))}"
+    return context

@@ -122,11 +122,13 @@ def _stream_agent_round(messages, model, max_tokens):
     Yields StreamChunk for each text chunk as it arrives from the API.
     If the response is a pure tool call (<tool=...>), no chunks are yielded
     (avoids leaking internal tool tags to the frontend).
+    For mixed text+tool responses, tool tags are stripped from the streamed text.
     
     After exhaustion, StopIteration.value = (full_text, all_chunks_list).
     """
     chunks = []
     is_tool = None
+    last_yielded = 0
     for chunk in _call_llm_stream(messages, model, max_tokens):
         chunks.append(chunk)
         if is_tool is None:
@@ -140,7 +142,12 @@ def _stream_agent_round(messages, model, max_tokens):
             elif len(acc) > 5:
                 is_tool = False
         if not is_tool:
-            yield StreamChunk(chunk)
+            acc = "".join(chunks)
+            clean = _strip_tool_tags(acc)
+            safe_end = max(len(clean), last_yielded)
+            if safe_end > last_yielded:
+                yield StreamChunk(clean[last_yielded:safe_end])
+                last_yielded = safe_end
     return ("".join(chunks), chunks)
 
 
@@ -513,8 +520,9 @@ def _parse_tool_calls(reply):
 def _strip_tool_tags(text):
     """Remove any tool call tags and fake tool result sections from text."""
     text = re.sub(r"<tool=\w+>.*?(?:</tool>|<\|end\|>|$)", "", text, flags=re.DOTALL)
-    text = re.sub(r"<\|tool\|>.*?<\|end\|>.*?<\|end\|>", "", text, flags=re.DOTALL)
-    text = re.sub(r"<longcat_tool_call>.*?</longcat_tool_call>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<\|tool\|>.*?(?:<\|end\|>|$)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<\|end\|>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<longcat_tool_call>.*?(?:</longcat_tool_call>|$)", "", text, flags=re.DOTALL)
     text = re.sub(r"## Tool Result \(.*?\).*?(?=\n#|\n\*\*|\Z)", "", text, flags=re.DOTALL)
     text = re.sub(r"^Here is the data from .*?:\s*\n", "", text, flags=re.MULTILINE)
     return text.strip()
@@ -534,6 +542,67 @@ def _is_search_bluff(text):
         text, re.IGNORECASE,
     )
     return bluff is not None
+
+
+def _detect_malformed_tool(reply):
+    """Detect attempted but malformed tool calls and return corrective feedback."""
+    # Malformed longcat: <longcat_tool_call> but content doesn't parse
+    if re.search(r"<longcat_tool_call>", reply):
+        content = re.search(r"<longcat_tool_call>(.*?)(?:</longcat_tool_call>|$)", reply, re.DOTALL)
+        if content:
+            inner = content.group(1).strip()
+            has_args = re.search(r"<longcat_arg_key>|<longcat_arg_value>", inner)
+            if not has_args:
+                # LLM put raw text inside longcat tags
+                # Try to extract tool name from the raw text
+                tool_hint = re.match(r"(\w+)", inner)
+                name = tool_hint.group(1) if tool_hint else "tool"
+                return (
+                    f"Malformed <longcat_tool_call>. Use proper format:\n"
+                    f"<longcat_tool_call>\n"
+                    f"<longcat_arg_key>name</longcat_arg_key> <longcat_arg_value>{name}</longcat_arg_value>\n"
+                    f"<longcat_arg_key>query</longcat_arg_key> <longcat_arg_value>your input here</longcat_arg_value>\n"
+                    f"</longcat_tool_call>\n"
+                    f"Or use the simpler format: <tool={name}>your input</tool>"
+                )
+
+    # Missing opening <tool= : text like "web_search>query" or "tool>query"
+    m = re.match(r"^(\w+)>(.+)", reply.strip())
+    if m:
+        name, inp = m.group(1), m.group(2).strip()
+        return (
+            f"Tool call format error. You wrote `{name}>...` instead of "
+            f"`<tool={name}>{inp}</tool>`. Use the correct tag format."
+        )
+
+    # <tool without = : like "<tool web_search>query"
+    m = re.search(r"<tool\s+(\w+)>(.+)", reply)
+    if m:
+        name, inp = m.group(1), m.group(2).strip()
+        return (
+            f"Tool call format error. Use `<tool={name}>{inp}</tool>` "
+            f"(with `=` not space before the tool name)."
+        )
+
+    # <tool=name ... but missing closing >
+    m = re.search(r"<tool=(\w+)\s+(.+)", reply)
+    if m:
+        name, rest = m.group(1), m.group(2).strip()
+        return (
+            f"Tool call format error. Use `<tool={name}>input</tool>`. "
+            f"No extra text inside the opening tag."
+        )
+
+    # Tool name with input but no tags at all
+    m = re.match(r"^\s*(web_search|reddit_top|reddit_search|multi_reddit|reddit_urls|fetch_article|fetch_articles|generate_report|fact_check)\s*[:>]\s*(.+)", reply.strip(), re.IGNORECASE)
+    if m:
+        name, inp = m.group(1), m.group(2).strip()
+        return (
+            f"Tool call format error. Use `<tool={name}>{inp}</tool>`. "
+            f"Wrap the tool call in proper tags."
+        )
+
+    return None
 
 
 def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
@@ -570,6 +639,11 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
         tool_calls = _parse_tool_calls(reply)
         if not tool_calls:
             clean = _strip_tool_tags(reply)
+            # Detect malformed tool call and send corrective feedback
+            correction = _detect_malformed_tool(reply)
+            if correction:
+                llm_msgs.append({"role": "user", "content": correction})
+                continue
             # Detect LLM bluff: describes intent to search but didn't call a tool
             if _is_search_bluff(clean):
                 llm_msgs.append({"role": "user", "content": "STOP describing intent. Output ONLY a tool tag like <tool=web_search>query</tool> or <tool=reddit_search>:query</tool>. No words before or after."})

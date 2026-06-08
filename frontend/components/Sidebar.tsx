@@ -1,43 +1,58 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { fetchModels, fetchSessions, deleteSession, deleteSessions, healthCheck } from "@/lib/api";
+import { fetchModels, fetchSessions, deleteSession, deleteSessions, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare, X } from "lucide-react";
+
+function timeAgo(iso: string): string {
+  const now = Date.now();
+  const then = new Date(iso).getTime();
+  const diff = now - then;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 
 interface Props {
   onNewChat: () => void;
   onSelectSession?: (id: string) => void;
   currentSessionId?: string | null;
+  apiOk?: boolean | null;
+  model: string;
+  onModelChange: (model: string) => void;
 }
 
-export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }: Props) {
+export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, apiOk, model, onModelChange }: Props) {
   const [models, setModels] = useState<ModelInfo[]>([]);
-  const [lastModel, setLastModel] = useState("");
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [searxngOk, setSearxngOk] = useState<boolean | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
+  const [suggesting, setSuggesting] = useState<string | null>(null);
   const animateRef = useRef(true);
 
   const load = useCallback(async () => {
-    const [mRes, sRes, hRes] = await Promise.allSettled([
-      fetchModels(), fetchSessions(), healthCheck(),
+    const [mRes, sRes] = await Promise.allSettled([
+      fetchModels(), fetchSessions(),
     ]);
     if (mRes.status === "fulfilled") {
       setModels(mRes.value.models);
-      setLastModel(mRes.value.last_model);
     }
     if (sRes.status === "fulfilled") {
       setSessions(sRes.value);
     }
-    setSearxngOk(hRes.status === "fulfilled" ? hRes.value.searxng : false);
     animateRef.current = false;
   }, []);
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 60000);
-    return () => clearInterval(interval);
+    const t = window.setInterval(load, 60000);
+    return () => window.clearInterval(t);
   }, [load]);
 
   const handleDelete = async (id: string) => {
@@ -87,28 +102,46 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
       style={{
         width: "18rem",
         minWidth: "18rem",
+        height: "100%",
         background: "var(--sidebar)",
         display: "flex",
         flexDirection: "column",
         borderRight: `1px solid var(--sidebar-border)`,
+        overflow: "hidden",
       }}
     >
       {/* Header */}
       <div
         style={{
-          padding: "1rem",
+          padding: "0.75rem 1rem 0.5rem",
           borderBottom: `1px solid var(--sidebar-border)`,
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
         }}
       >
-        <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="var(--sidebar-foreground)" strokeWidth="2">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-        <h1 style={{ fontSize: "1rem", margin: 0, fontWeight: 600, color: "var(--sidebar-foreground)", letterSpacing: "-0.025em" }}>
-          Preciz
-        </h1>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="var(--sidebar-foreground)" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <h1 style={{ fontSize: "1rem", margin: 0, fontWeight: 600, color: "var(--sidebar-foreground)", letterSpacing: "-0.025em" }}>
+            Preciz
+          </h1>
+        </div>
+        <a
+          href="https://github.com/syntaxhacker"
+          target="_blank"
+          rel="noreferrer"
+          style={{
+            fontSize: "0.6rem",
+            color: "var(--sidebar-muted)",
+            textDecoration: "none",
+            marginTop: "0.15rem",
+            display: "inline-block",
+            transition: "color 0.15s",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--sidebar-foreground)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--sidebar-muted)"; }}
+        >
+          by syntaxhacker
+        </a>
       </div>
 
       {/* New Chat */}
@@ -155,8 +188,8 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         </label>
         <select
           id="model-select"
-          value={lastModel}
-          onChange={(e) => setLastModel(e.target.value)}
+          value={model}
+          onChange={(e) => onModelChange(e.target.value)}
           style={{
             width: "100%",
             padding: "0.4rem 0.5rem",
@@ -303,15 +336,48 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                   opacity: isCurrent ? 1 : 0.8,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.4rem",
                   transition: "opacity 0.15s",
                 }}
               >
-                <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
-                {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
+                <span style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                  <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
+                  {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
+                </span>
+                <span style={{ display: "block", fontSize: "0.6rem", color: "var(--sidebar-muted)", marginTop: "0.15rem", opacity: 0.7 }}>
+                  {timeAgo(s.updated || s.created)}
+                </span>
               </button>
+              {s.routine_eligible && (
+                <button
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    setSuggesting(s.id);
+                    try {
+                      const res = await suggestRoutinePrompt(s.id);
+                      setRoutineForm({ sessionId: s.id, name: s.title, prompt: res.prompt, interval: 60 });
+                    } catch {
+                      setRoutineForm({ sessionId: s.id, name: s.title, prompt: s.title, interval: 60 });
+                    }
+                    setSuggesting(null);
+                  }}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "#ffd700",
+                    cursor: "pointer",
+                    padding: "0.3rem 0.2rem",
+                    fontSize: "0.85rem",
+                    opacity: 0.7,
+                    transition: "opacity 0.15s",
+                    lineHeight: 1,
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.7"; }}
+                  title="Create routine from session"
+                >
+                  {suggesting === s.id ? "⏳" : "✨"}
+                </button>
+              )}
               <button
                 onClick={() => handleDelete(s.id)}
                 style={{
@@ -335,29 +401,113 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId }
         })}
       </div>
 
-      {/* Health status */}
-      <div
-        style={{
-          padding: "0.6rem 1rem",
-          borderTop: `1px solid var(--sidebar-border)`,
-          fontSize: "0.7rem",
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
-          color: "var(--sidebar-muted)",
-        }}
-      >
-        <span
+
+
+      {suggesting && (
+        <div
           style={{
-            width: 7,
-            height: 7,
-            borderRadius: "50%",
-            background: searxngOk === null ? "oklch(0.7 0.15 85)" : searxngOk ? "oklch(0.7 0.15 145)" : "oklch(0.7 0.15 25)",
-            animation: searxngOk === null ? "thinking-dot 1.4s ease-in-out infinite" : undefined,
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            zIndex: 1000, gap: "1rem",
           }}
-        />
-        SearXNG {searxngOk === null ? "checking..." : searxngOk ? "connected" : "disconnected"}
-      </div>
+        >
+          <div style={{
+            width: 32, height: 32, borderRadius: "50%",
+            border: "3px solid #333", borderTopColor: "#5b9aff",
+            animation: "spin 0.8s linear infinite",
+          }} />
+          <span style={{ color: "#ccc", fontSize: "0.85rem" }}>Generating routine prompt...</span>
+        </div>
+      )}
+      {routineForm && (
+        <div
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            zIndex: 1000,
+          }}
+          onClick={() => setRoutineForm(null)}
+        >
+          <div
+            style={{
+              background: "#1a1a1a", border: "1px solid var(--border)",
+              borderRadius: "0.5rem", padding: "1.5rem", width: "24rem",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: "0 0 1rem", fontSize: "0.95rem", color: "#eee" }}>
+              ⚡ Create Routine
+            </h3>
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Name</label>
+            <input
+              type="text" value={routineForm.name}
+              onChange={(e) => setRoutineForm({ ...routineForm, name: e.target.value })}
+              style={{
+                width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.75rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.85rem",
+              }}
+            />
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Prompt</label>
+            <textarea
+              value={routineForm.prompt}
+              onChange={(e) => setRoutineForm({ ...routineForm, prompt: e.target.value })}
+              rows={6}
+              style={{
+                width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.75rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.85rem", resize: "vertical",
+                fontFamily: "inherit",
+              }}
+            />
+            <label style={{ fontSize: "0.78rem", color: "#aaa", display: "block", marginBottom: "0.3rem" }}>Run every</label>
+            <select
+              value={routineForm.interval}
+              onChange={(e) => setRoutineForm({ ...routineForm, interval: Number(e.target.value) })}
+              style={{
+                width: "100%", padding: "0.35rem", marginBottom: "1rem",
+                borderRadius: "0.3rem", border: "1px solid var(--border)",
+                background: "#111", color: "#eee", fontSize: "0.8rem",
+              }}
+            >
+              <option value={15}>Every 15 min</option>
+              <option value={30}>Every 30 min</option>
+              <option value={60}>Every 1 hour</option>
+              <option value={120}>Every 2 hours</option>
+              <option value={240}>Every 4 hours</option>
+              <option value={480}>Every 8 hours</option>
+            </select>
+            <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
+              <button
+                onClick={() => setRoutineForm(null)}
+                style={{
+                  padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
+                  background: "transparent", color: "#aaa", cursor: "pointer", fontSize: "0.8rem",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  await createRoutine({
+                    name: routineForm.name,
+                    prompt: routineForm.prompt,
+                    interval_minutes: routineForm.interval,
+                  });
+                  setRoutineForm(null);
+                }}
+                style={{
+                  padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "none",
+                  background: "#5b9aff", color: "#fff", cursor: "pointer", fontSize: "0.8rem",
+                }}
+              >
+                ✨ Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

@@ -6,6 +6,23 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+
+def _mock_round(reply: str, chunks: list):
+    """Return a mock generator for _stream_agent_round that yields
+    the full reply as a StreamChunk and returns (reply, chunks)."""
+    from summarizer.llm_client import StreamChunk
+    def _fn(*_a, **_kw):
+        def _gen():
+            if not reply.startswith("<") and not _is_pure_tool(reply):
+                yield StreamChunk(reply)
+            return reply, chunks
+        return _gen()
+    return _fn
+
+
+def _is_pure_tool(text: str) -> bool:
+    return text.startswith("<tool") or text.startswith("<longcat")
+
 from summarizer.llm_client import execute_tool, agent_chat, ToolEvent, FinalResponse, StreamChunk, _format_tool_results
 
 
@@ -140,8 +157,8 @@ class TestFormatToolResults:
 
 class TestAgentChat:
     def test_yields_final_response(self):
-        with patch("summarizer.llm_client._stream_and_buffer") as mock_call:
-            mock_call.return_value = ("Hello! How can I help?", ["Hello! How can I help?"])
+        with patch("summarizer.llm_client._stream_agent_round",
+                   _mock_round("Hello! How can I help?", ["Hello! How can I help?"])):
             events = list(agent_chat([{"role": "user", "content": "Hi"}], model="test/model"))
             assert len(events) == 2
             assert isinstance(events[0], StreamChunk)
@@ -153,10 +170,9 @@ class TestAgentChat:
         def side_effect(messages, model, max_tokens):
             call_count[0] += 1
             if call_count[0] == 1:
-                return ("<tool=web_search>test query</tool>", ["<tool=web_search>test query</tool>"])
-            return ("Based on the search results...", ["Based on the search results..."])
-
-        with patch("summarizer.llm_client._stream_and_buffer", side_effect=side_effect):
+                return _mock_round("<tool=web_search>test query</tool>", ["<tool=web_search>test query</tool>"])()
+            return _mock_round("Based on the search results...", ["Based on the search results..."])()
+        with patch("summarizer.llm_client._stream_agent_round", side_effect=side_effect):
             with patch("summarizer.llm_client.execute_tool", return_value="Search results here"):
                 events = list(agent_chat([{"role": "user", "content": "search for test"}], model="test/model"))
                 assert len(events) == 3
@@ -168,9 +184,8 @@ class TestAgentChat:
 
     def test_max_rounds(self):
         def always_tool(messages, model, max_tokens):
-            return ("<tool=web_search>more</tool>", ["<tool=web_search>more</tool>"])
-
-        with patch("summarizer.llm_client._stream_and_buffer", side_effect=always_tool):
+            return _mock_round("<tool=web_search>more</tool>", ["<tool=web_search>more</tool>"])()
+        with patch("summarizer.llm_client._stream_agent_round", side_effect=always_tool):
             with patch("summarizer.llm_client.execute_tool", return_value="results"):
                 events = list(agent_chat([{"role": "user", "content": "search"}], model="test/model", max_rounds=3))
                 tool_events = [e for e in events if isinstance(e, ToolEvent)]
@@ -184,10 +199,9 @@ class TestAgentChat:
         def side_effect(messages, model, max_tokens):
             call_count[0] += 1
             if call_count[0] == 1:
-                return ("<tool=web_search>query</tool>", ["<tool=web_search>query</tool>"])
-            return ("Got it.", ["Got it."])
-
-        with patch("summarizer.llm_client._stream_and_buffer", side_effect=side_effect):
+                return _mock_round("<tool=web_search>query</tool>", ["<tool=web_search>query</tool>"])()
+            return _mock_round("Got it.", ["Got it."])()
+        with patch("summarizer.llm_client._stream_agent_round", side_effect=side_effect):
             with patch("summarizer.llm_client.execute_tool", side_effect=Exception("Network error")):
                 events = list(agent_chat([{"role": "user", "content": "search"}], model="test/model"))
                 assert len(events) == 3
