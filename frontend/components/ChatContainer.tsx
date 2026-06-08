@@ -35,6 +35,7 @@ function stripSuggestions(text: string): string {
 export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, onPromptConsumed, apiOk, onCheckApi, onSessionReady }: Props) {
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [editIndex, setEditIndex] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const chat = useChat({
@@ -222,7 +223,32 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
       .finally(() => { isSendingRef.current = false; });
   };
 
+  const handleEdit = (index: number, _text: string) => {
+    if (chat.status === "submitted" || chat.status === "streaming") return;
+    setEditIndex(index);
+  };
+
+  const handleEditSubmit = (index: number, text: string) => {
+    if (chat.status === "submitted" || chat.status === "streaming" || isSendingRef.current) return;
+    isSendingRef.current = true;
+    setEditIndex(null);
+    chat.setMessages(chat.messages.slice(0, index));
+    chat.sendMessage({ text })
+      .catch((err: any) => console.error("sendMessage error:", err))
+      .finally(() => { isSendingRef.current = false; });
+  };
+
+  const handleEditCancel = () => {
+    setEditIndex(null);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape" && editIndex !== null) {
+      e.preventDefault();
+      setEditIndex(null);
+      setInput("");
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -279,7 +305,12 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
             <ChatMessage
               key={msg.id || i}
               msg={msg}
+              index={i}
               isLoading={isLoading && i === chat.messages.length - 1}
+              isEditing={editIndex === i}
+              onEdit={handleEdit}
+              onEditSubmit={handleEditSubmit}
+              onEditCancel={handleEditCancel}
             />
           ))}
 
@@ -370,7 +401,7 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={apiOk === false ? "Server offline..." : "What would you like to know?"}
+            placeholder={editIndex !== null ? "Editing message..." : apiOk === false ? "Server offline..." : "What would you like to know?"}
             disabled={isLoading || apiOk === false}
             rows={1}
             style={{

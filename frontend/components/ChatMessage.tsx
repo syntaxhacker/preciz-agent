@@ -4,13 +4,19 @@ import type { UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
+import rehypeRaw from "rehype-raw";
 import SparklesIcon from "./SparklesIcon";
 import Shimmer from "./Shimmer";
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 
 interface Props {
   msg: UIMessage;
   isLoading?: boolean;
+  index?: number;
+  isEditing?: boolean;
+  onEdit?: (index: number, text: string) => void;
+  onEditSubmit?: (index: number, text: string) => void;
+  onEditCancel?: () => void;
 }
 
 function textContent(msg: UIMessage): string {
@@ -26,6 +32,42 @@ function stripSuggestions(text: string): string {
   const end = text.indexOf("-->", idx);
   if (end === -1) return text.substring(0, idx).trim();
   return (text.substring(0, idx) + text.substring(end + 3)).trim();
+}
+
+function formatCitations(text: string): string {
+  // Only transform citation markers in the body (above ## Sources), not inside the sources list
+  const sourcesIdx = text.search(/##\s*(?:📚\s*)?Sources/i);
+  if (sourcesIdx === -1) return text;
+
+  const body = text.substring(0, sourcesIdx);
+  let sources = text.substring(sourcesIdx);
+
+  // Add anchor IDs to source entries so #source-N links work
+  sources = sources.replace(
+    /^\[(\d+)\]/gm,
+    (_, n) => `<a id="source-${n}"></a>[${n}]`
+  );
+
+  const formatted = body.replace(
+    /(?:\[(\d+)\])+(?!\()/g,
+    (match) => {
+      const nums = [...match.matchAll(/\[(\d+)\]/g)].map(m => m[1]);
+      return nums.map(n =>
+        `<a href="#source-${n}" data-source-ref="${n}" style="text-decoration:none;font-size:0.75em;color:var(--muted-foreground);vertical-align:super">[${n}]</a>`
+      ).join(" ");
+    }
+  );
+
+  return formatted + sources;
+}
+
+function handleSourceClick(e: React.MouseEvent) {
+  const el = (e.target as HTMLElement).closest?.("[data-source-ref]") as HTMLElement | null;
+  if (el) {
+    e.preventDefault();
+    const id = el.getAttribute("data-source-ref");
+    if (id) document.getElementById(`source-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 function hasToolParts(msg: UIMessage): boolean {
@@ -293,8 +335,8 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
                     color: isError ? "var(--destructive)" : "var(--foreground)",
                   }}
                 >
-                  <div className="markdown-content" style={{ fontSize: "0.7rem" }}>
-                    {displayOutput.length > 2000 ? <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{displayOutput}</ReactMarkdown>}
+                  <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.7rem" }}>
+                    {displayOutput.length > 2000 ? <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput}</ReactMarkdown>}
                   </div>
                 </div>
               )}
@@ -306,10 +348,11 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
   );
 });
 
-export default React.memo(function ChatMessage({ msg, isLoading }: Props) {
+export default React.memo(function ChatMessage({ msg, isLoading, index, isEditing, onEdit, onEditSubmit, onEditCancel }: Props) {
   const isUser = msg.role === "user";
   const isAssistant = msg.role === "assistant";
-  const text = useMemo(() => stripSuggestions(textContent(msg)), [msg.parts]);
+  const rawText = useMemo(() => stripSuggestions(textContent(msg)), [msg.parts]);
+  const text = useMemo(() => formatCitations(rawText), [rawText]);
   const tools = useMemo(
     () => msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-")),
     [msg.parts]
@@ -351,26 +394,116 @@ export default React.memo(function ChatMessage({ msg, isLoading }: Props) {
 
   // User message
   if (isUser) {
+    const msgText = textContent(msg);
+    const [editText, setEditText] = useState(msgText);
+    useEffect(() => { if (isEditing) setEditText(msgText); }, [isEditing, msgText]);
+
+    const handleEditKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const trimmed = editText.trim();
+        if (trimmed && index !== undefined) onEditSubmit?.(index, trimmed);
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onEditCancel?.();
+      }
+    };
+
     return (
       <div
         className="message-fade-in"
         style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "flex-end" }}
       >
-        <div
-          style={{
-            maxWidth: "min(80%, 56ch)",
-            overflow: "hidden",
-            overflowWrap: "break-word",
-            borderRadius: "1rem 1rem 0.25rem 1rem",
-            border: `1px solid oklch(1 0 0 / 0.06)`,
-            background: `linear-gradient(to bottom right, var(--secondary), var(--muted))`,
-            padding: "0.5rem 0.875rem",
-            boxShadow: "var(--shadow-card)",
-          }}
-        >
-          <div className="markdown-content">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: "0.4rem" }}>
+          <div
+            style={{
+              maxWidth: "min(80%, 56ch)",
+              overflow: "hidden",
+              overflowWrap: "break-word",
+              borderRadius: isEditing ? "1rem 1rem 0.25rem 1rem" : "1rem 1rem 0.25rem 1rem",
+              border: `1px solid oklch(1 0 0 / 0.06)`,
+              background: isEditing ? "var(--card)" : "var(--secondary)",
+              padding: isEditing ? "0.25rem" : "0.5rem 0.875rem",
+              boxShadow: isEditing ? "var(--shadow-composer-focus)" : "var(--shadow-card)",
+              transition: "background 0.2s, box-shadow 0.2s",
+            }}
+          >
+            {isEditing ? (
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                <textarea
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                  onKeyDown={handleEditKeyDown}
+                  autoFocus
+                  rows={Math.min(editText.split("\n").length, 12)}
+                  style={{
+                    width: "100%",
+                    minWidth: "20ch",
+                    padding: "0.5rem 0.625rem",
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--foreground)",
+                    fontSize: "0.875rem",
+                    lineHeight: 1.5,
+                    outline: "none",
+                    resize: "none",
+                    fontFamily: "inherit",
+                  }}
+                />
+                <div style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  gap: "0.3rem",
+                  padding: "0.25rem 0.4rem",
+                  fontSize: "0.65rem",
+                  color: "var(--muted-foreground)",
+                }}>
+                  <span>↵ Enter to send · Esc to cancel</span>
+                </div>
+              </div>
+            ) : (
+              <div className="markdown-content" onClick={handleSourceClick}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+              </div>
+            )}
           </div>
+          {!isEditing && onEdit && index !== undefined && !isLoading && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onEdit(index, msgText); }}
+              title="Edit message"
+              style={{
+                width: 28,
+                height: 28,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "var(--muted)",
+                border: `1px solid var(--border)`,
+                borderRadius: "var(--radius)",
+                color: "var(--muted-foreground)",
+                cursor: "pointer",
+                opacity: 0.5,
+                transition: "opacity 0.15s, background 0.15s",
+                flexShrink: 0,
+                marginTop: "0.15rem",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.opacity = "1";
+                e.currentTarget.style.background = "var(--secondary)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.opacity = "0.5";
+                e.currentTarget.style.background = "var(--muted)";
+              }}
+            >
+              <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -407,8 +540,8 @@ export default React.memo(function ChatMessage({ msg, isLoading }: Props) {
               <ToolPart key={p.toolCallId ?? i} p={p} />
             ))}
             {!hasTools && text && (
-              <div className="markdown-content">
-                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+              <div className="markdown-content" onClick={handleSourceClick}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
               </div>
             )}
             {!hasTools && !text && (
@@ -461,8 +594,8 @@ export default React.memo(function ChatMessage({ msg, isLoading }: Props) {
 
           {/* Text content */}
           {text && (
-            <div className="markdown-content">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{text}</ReactMarkdown>
+            <div className="markdown-content" onClick={handleSourceClick}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
             </div>
           )}
         </div>
