@@ -1,5 +1,7 @@
 # Preciz — AI Investment Research Agent
 
+> Full codebase reference: [codebase.md](./codebase.md)
+
 ## Commands
 
 ```bash
@@ -14,6 +16,12 @@
 
 # Check status
 ./run.sh status
+
+# Start only backend
+./run.sh backend
+
+# Start only frontend
+./run.sh frontend
 ```
 
 - Backend: FastAPI on `:8000` (`api_server.py`)
@@ -45,13 +53,69 @@ cd frontend && npx playwright test
 
 | File | Role |
 |------|------|
-| `frontend/app/App.tsx` | Shell, routing, model state, localStorage |
-| `frontend/components/ChatContainer.tsx` | useChat, session load/save, suggestions, tool interleaving |
-| `frontend/components/ChatMessage.tsx` | Renders user/assistant/tool messages, ToolPart, markdown |
+| `api_server.py` | FastAPI server: SSE streaming, session/routine CRUD, health checks, background scheduler |
+| `summarizer/llm_client.py` | Agent loop: multi-round tool calling, LLM streaming, tool execution, anti-loop protections |
+| `summarizer/prompts.py` | All system/user prompts for agent, reports, fact-checking |
+| `summarizer/model_utils.py` | Model discovery, context window resolution, batch strategy selection |
+| `fetcher/reddit_client.py` | PRAW wrapper for Reddit data fetching |
+| `fetcher/web_search.py` | SearXNG client for web news search |
+| `fetcher/article_extractor.py` | Multi-strategy article content extraction (scrapling + Playwright) |
+| `utils.py` | File-based JSON storage for sessions, routines, memory |
+| `main.py` | Legacy Streamlit UI (still present, not primary) |
+| `frontend/app/App.tsx` | Frontend shell: routing, model state, sidebar, health monitoring |
+| `frontend/components/ChatContainer.tsx` | Chat UI: useChat hook, session persistence, suggestions, tool interleaving |
+| `frontend/components/ChatMessage.tsx` | Message rendering: markdown, tool cards, citations, Reddit previews |
 | `frontend/components/Sidebar.tsx` | Session list, model selector, batch delete, routine creation |
-| `frontend/components/RoutinesManager.tsx` | Routine CRUD, scheduling |
-| `frontend/lib/api.tsx` | API client for sessions, models, routines |
-| `api_server.py` | FastAPI SSE streaming, session CRUD endpoints |
-| `summarizer/llm_client.py` | Agent loop, tool execution, streaming generators |
-| `utils.py` | File-based session/routine storage |
-| `types.ts` | Shared TypeScript interfaces |
+| `frontend/components/RoutinesManager.tsx` | Routine CRUD, scheduling UI, run/results display |
+| `frontend/lib/api.tsx` | API client for all backend endpoints |
+| `frontend/types.ts` | Shared TypeScript interfaces |
+| `frontend/next.config.ts` | API proxy rewrite configuration |
+| `run.sh` | Service orchestration (start/stop/restart/dev/status) |
+
+## Agent Architecture
+
+Core loop in `agent_chat()` (`summarizer/llm_client.py`). Multi-round LLM + tool execution.
+
+```
+User Message → Round 1: LLM Streaming → No Tool → Final Response
+                                      → Tool Detected → Execute Tools (ThreadPool, 5)
+                                                        → Round N+: Feed result back, continue
+```
+
+### Key Functions
+
+| Function | Location | Role |
+|----------|----------|------|
+| `agent_chat()` | `llm_client.py:535` | Top-level generator; yields `StreamChunk`, `ToolEvent`, `FinalResponse` |
+| `_stream_agent_round()` | `llm_client.py:119` | One LLM round with progressive streaming |
+| `_call_llm_stream()` | `llm_client.py:86` | Raw streaming API call to OpenRouter |
+| `execute_tool()` | `llm_client.py:164` | Dispatches tool name + input to handler |
+| `_parse_tool_calls()` | `llm_client.py:427` | Regex parser for `<tool=...>`, `<\|tool\|>`, `<longcat_tool_call>` formats |
+
+### Tools
+
+| Tool | Input Format | Backend |
+|------|-------------|---------|
+| `web_search` | free-text query | SearXNG + auto article fetch |
+| `reddit_top` | `subreddit:time_filter:listing` | PRAW |
+| `reddit_search` | `subreddit:query` (blank = all Reddit) | PRAW |
+| `multi_reddit` | `sub1,sub2:time_filter:listing` | PRAW |
+| `reddit_urls` | newline-separated URLs | PRAW |
+| `fetch_article` | single URL | article extractor |
+| `fetch_articles` | newline-separated URLs | article extractor (parallel) |
+| `generate_report` | JSON config | multi-agent report pipeline |
+| `fact_check` | claim text | web search + LLM verification |
+| `bash` | date/time command | whitelist-only (date, cal, uptime) |
+
+### Streaming Protocol
+
+SSE events from backend to frontend:
+```
+text-start / text-delta / text-end    ← progressive text
+tool-input-start / tool-input-available / tool-output-available
+finish (finishReason)
+```
+
+### Memory
+
+Sessions persisted to `~/.preciz/memory/` as JSON via `save_session()` / `load_session()`. Fields: `id`, `title`, `model`, `created_at`, `updated_at`, messages.

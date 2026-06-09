@@ -610,7 +610,12 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
     from .prompts import AGENT_SYSTEM
 
     today = datetime.now().strftime("%B %d, %Y")
-    llm_msgs = [{"role": "system", "content": f"Today is {today}.\n\n{AGENT_SYSTEM}"}]
+    from utils import build_memory_context
+    mem_ctx = build_memory_context()
+    sys_content = f"Today is {today}.\n\n{AGENT_SYSTEM}"
+    if mem_ctx:
+        sys_content += f"\n\n{mem_ctx}"
+    llm_msgs = [{"role": "system", "content": sys_content}]
     for m in messages:
         if m["role"] == "user":
             llm_msgs.append({"role": "user", "content": m["content"]})

@@ -1,8 +1,10 @@
 import type { NextConfig } from "next";
 
+const BACKEND = process.env.BACKEND_URL || "http://localhost:8000";
+
 const nextConfig: NextConfig = {
   rewrites: async () => [
-    { source: "/api/:path*", destination: "http://localhost:8000/api/:path*" },
+    { source: "/api/:path*", destination: `${BACKEND}/api/:path*` },
   ],
 };
 

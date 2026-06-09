@@ -56,10 +56,19 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
   }, [sessionId, chat.id, chat.messages.length, chat.status, onSessionReady]);
 
   // Load session data on mount
-  const sessionLoaded = useRef(false);
+  const [backendRunning, setBackendRunning] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const [streamingTool, setStreamingTool] = useState<{ name: string; input: string; output: string } | null>(null);
+  const lastLoadedId = useRef<string | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
   useEffect(() => {
-    if (sessionId && !sessionLoaded.current) {
-      sessionLoaded.current = true;
+    if (sessionId && sessionId !== lastLoadedId.current) {
+      lastLoadedId.current = sessionId;
+      setBackendRunning(false);
+      setStreamingText("");
+      setStreamingTool(null);
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
       import("@/lib/api").then((api) =>
         api.fetchSession(sessionId).then((data) => {
           if (data?.messages?.length) {
@@ -109,9 +118,94 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
             console.log("[DUBUG] session loaded", sessionId, "msgs:", msgs.length, msgs.map(m => ({ id: m.id, role: m.role, parts: m.parts.map((p: any) => ({ type: p.type, hasInput: !!(p as any).input, hasOutput: !!(p as any).output, textLen: (p as any).text?.length })) })));
             chat.setMessages(msgs);
           }
+          if (data?.status === "running") {
+            setBackendRunning(true);
+            setStreamingText("");
+            const es = new EventSource(`/api/chat/stream/${sessionId}`);
+            eventSourceRef.current = es;
+            es.onmessage = (ev) => {
+              try {
+                const d = JSON.parse(ev.data);
+                if (d.type === "text-delta") {
+                  setStreamingText(prev => prev + d.delta);
+                } else if (d.type === "text-end") {
+                  // text segment complete — keep accumulated text
+                } else if (d.type === "text-start") {
+                  // new text segment starting (after tool call)
+                } else if (d.type === "tool-input-start") {
+                  setStreamingTool({ name: d.toolName, input: "", output: "" });
+                } else if (d.type === "tool-input-available") {
+                  setStreamingTool(prev => prev ? { ...prev, input: d.input } : null);
+                } else if (d.type === "tool-output-available") {
+                  setStreamingTool(prev => prev ? { ...prev, output: d.output } : null);
+                } else if (d.type === "finish") {
+                  es.close();
+                  eventSourceRef.current = null;
+                  api.fetchSession(sessionId).then((updated) => {
+                    setBackendRunning(false);
+                    setStreamingText("");
+                    setStreamingTool(null);
+                    if (updated?.messages?.length) {
+                      const raw2: UIMessage[] = updated.messages.map((m: any, i: number) => {
+                        if (m.role === "tool_result" || (m.role === "tool" && (m.tool || m.input))) {
+                          return {
+                            id: `msg_${i}`,
+                            role: "tool" as const,
+                            parts: [{
+                              type: `tool-${m.tool || "tool"}`,
+                              toolCallId: `saved_${i}`,
+                              toolName: m.tool || "tool",
+                              input: m.input || "",
+                              output: m.content || "",
+                              state: "output-available" as const,
+                            }],
+                          } as unknown as UIMessage;
+                        }
+                        return {
+                          id: `msg_${i}`,
+                          role: m.role,
+                          parts: [{ type: "text", text: m.content || "" }],
+                        } as unknown as UIMessage;
+                      });
+                      const msgs2: UIMessage[] = [];
+                      for (let i = 0; i < raw2.length; i++) {
+                        const m = raw2[i];
+                        if ((m as any).role === "assistant") {
+                          const merged = {
+                            id: m.id,
+                            role: "assistant" as const,
+                            parts: [...m.parts],
+                          };
+                          let j = i + 1;
+                          while (j < raw2.length && (raw2[j] as any).role === "tool") {
+                            merged.parts.push(...raw2[j].parts);
+                            j++;
+                          }
+                          msgs2.push(merged as any as UIMessage);
+                          i = j - 1;
+                        } else {
+                          msgs2.push(m);
+                        }
+                      }
+                      chat.setMessages(msgs2);
+                    }
+                  });
+                }
+              } catch {}
+            };
+            es.onerror = () => {
+              setBackendRunning(false);
+              es.close();
+              eventSourceRef.current = null;
+            };
+          }
         })
       ).catch(() => {});
     }
+    return () => {
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+    };
   }, [sessionId]);
 
   const msgLen = chat.messages.length;
@@ -338,6 +432,72 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
           )}
 
           <div ref={bottomRef} style={{ minHeight: 24, minWidth: 24, flexShrink: 0 }} />
+
+          {backendRunning && !isLoading && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              {streamingTool && (
+                <div
+                  style={{
+                    background: "var(--card)",
+                    border: "1px solid var(--border)",
+                    borderRadius: "var(--radius)",
+                    padding: "0.75rem",
+                    fontSize: "0.78rem",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, marginBottom: "0.3rem", color: "var(--foreground)" }}>
+                    🛠 {streamingTool.name}
+                  </div>
+                  {streamingTool.input && (
+                    <div style={{ marginBottom: "0.3rem", color: "var(--muted-foreground)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                      <span style={{ opacity: 0.6 }}>Input:</span> {streamingTool.input}
+                    </div>
+                  )}
+                  {streamingTool.output && (
+                    <div style={{ color: "var(--muted-foreground)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                      <span style={{ opacity: 0.6 }}>Output:</span> {streamingTool.output.slice(0, 500)}{streamingTool.output.length > 500 ? "..." : ""}
+                    </div>
+                  )}
+                  {!streamingTool.output && (
+                    <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "var(--green)", animation: "pulse 1.5s ease-in-out infinite", marginTop: "0.3rem" }} />
+                  )}
+                </div>
+              )}
+              {streamingText && (
+                <div
+                  style={{
+                    background: "var(--card)",
+                    border: "1px solid var(--border)",
+                    borderRadius: "var(--radius)",
+                    padding: "0.75rem",
+                    fontSize: "0.85rem",
+                    color: "var(--foreground)",
+                    lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {streamingText}
+                  <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "var(--green)", animation: "pulse 1.5s ease-in-out infinite", marginLeft: "0.3rem" }} />
+                </div>
+              )}
+              {!streamingText && !streamingTool && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "0.4rem",
+                    fontSize: "0.8rem",
+                    color: "var(--green)",
+                    padding: "0.5rem",
+                  }}
+                >
+                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--green)", animation: "pulse 1.5s ease-in-out infinite" }} />
+                  Backend is processing...
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -427,6 +587,9 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
               padding: "0 0.5rem 0.5rem",
             }}
           >
+            <span style={{ fontSize: "0.6rem", color: "var(--muted-foreground)", marginRight: "auto", paddingLeft: "0.25rem", opacity: 0.5 }}>
+              {model.replace(/^openrouter\//, "")}
+            </span>
             <button
               onClick={isLoading ? undefined : handleSend}
               disabled={(!isLoading && !input.trim())}

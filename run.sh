@@ -176,8 +176,16 @@ case "${1:-status}" in
   frontend)
     start_frontend
     ;;
+  docker)
+    echo "Starting with Docker Compose..."
+    docker compose up -d --build
+    echo "Services:"
+    echo "  Frontend: http://localhost:3000"
+    echo "  Backend:  http://localhost:8000"
+    echo "  SearXNG:  http://localhost:4000"
+    ;;
   *)
-    echo "Usage: $0 {start|stop|restart|dev|status|backend|frontend}"
+    echo "Usage: $0 {start|stop|restart|dev|status|backend|frontend|docker}"
     exit 1
     ;;
 esac

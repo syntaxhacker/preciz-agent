@@ -11,6 +11,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from openai import OpenAI
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -83,6 +84,9 @@ import summarizer.llm_client as llm_client
 DEFAULT_MODEL = "openrouter/owl-alpha"
 
 DEBUG_IDS: set[str] = set()
+_active_sessions: set[str] = set()
+_sse_buffers: dict[str, list[str]] = {}
+_sse_done: set[str] = set()
 
 def _extract_text(msg: dict) -> str:
     if "parts" in msg:
@@ -109,75 +113,163 @@ async def chat_stream(req: ChatRequest):
     model = req.model or req.selectedChatModel or DEFAULT_MODEL
     max_rounds = req.max_rounds or 12
     conv_messages = _convert_messages(req.messages)
+    session_id = req.id
+
+    if session_id:
+        _active_sessions.add(session_id)
+        _sse_buffers[session_id] = []
+        _sse_done.discard(session_id)
+        existing = load_session(session_id)
+        if not existing:
+            save_session({
+                "id": session_id,
+                "title": "Chat",
+                "status": "running",
+                "messages": req.messages,
+                "created": datetime.now(timezone.utc).isoformat(),
+                "updated": datetime.now(timezone.utc).isoformat(),
+            })
+
+    def _buffer_event(data: dict):
+        if session_id and session_id in _sse_buffers:
+            _sse_buffers[session_id].append(data)
+
+    def _buffer_event(data: dict):
+        if session_id and session_id in _sse_buffers:
+            _sse_buffers[session_id].append(data)
+
+    def _sse(data: dict) -> dict:
+        _buffer_event(data)
+        return {"data": json.dumps(data)}
 
     async def event_generator():
         msg_id = str(uuid.uuid4())
-        yield {"data": json.dumps({"type": "text-start", "id": msg_id})}
+        yield _sse({"type": "text-start", "id": msg_id})
         streamed = False
 
         queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
+        response_text = ""
+
         def _run_agent():
+            nonlocal response_text
             try:
                 for event in agent_chat(conv_messages, model=model, max_rounds=max_rounds):
+                    if isinstance(event, FinalResponse):
+                        response_text = event.text
                     loop.call_soon_threadsafe(queue.put_nowait, event)
                 loop.call_soon_threadsafe(queue.put_nowait, StopIteration)
             except Exception as e:
                 loop.call_soon_threadsafe(queue.put_nowait, e)
+            finally:
+                if session_id:
+                    updated = req.messages.copy()
+                    if response_text:
+                        updated.append({
+                            "id": str(uuid.uuid4()),
+                            "role": "assistant",
+                            "content": response_text,
+                        })
+                    save_session({
+                        "id": session_id,
+                        "status": "completed" if response_text else "interrupted",
+                        "messages": updated,
+                        "updated": datetime.now(timezone.utc).isoformat(),
+                    })
+                    try:
+                        from utils import update_memory_from_session
+                        update_memory_from_session({
+                            "id": session_id,
+                            "messages": updated,
+                        })
+                    except Exception:
+                        pass
+                _active_sessions.discard(session_id)
+                _sse_done.add(session_id)
 
         thread = threading.Thread(target=_run_agent, daemon=True)
         thread.start()
 
-        while True:
-            item = await queue.get()
-            if item is StopIteration:
-                break
-            if isinstance(item, Exception):
-                print(f"[ERROR] agent_chat: {item}")
-                break
-            event = item
+        try:
+            while True:
+                item = await queue.get()
+                if item is StopIteration:
+                    break
+                if isinstance(item, Exception):
+                    print(f"[ERROR] agent_chat: {item}")
+                    break
+                event = item
 
-            if isinstance(event, StreamChunk):
-                streamed = True
-                yield {"data": json.dumps({"type": "text-delta", "id": msg_id, "delta": event.text})}
-            elif isinstance(event, ToolEvent):
-                print(f"[DUBUG] ToolEvent: tool={event.tool}, streamed={streamed}, ending msg {msg_id}")
-                yield {"data": json.dumps({"type": "text-end", "id": msg_id})}
-                tc_id = f"tc_{uuid.uuid4().hex[:12]}"
-                yield {"data": json.dumps({
-                    "type": "tool-input-start",
-                    "toolCallId": tc_id,
-                    "toolName": event.tool,
-                    "providerExecuted": True,
-                })}
-                yield {"data": json.dumps({
-                    "type": "tool-input-available",
-                    "toolCallId": tc_id,
-                    "toolName": event.tool,
-                    "input": event.input,
-                    "providerExecuted": True,
-                })}
-                yield {"data": json.dumps({
-                    "type": "tool-output-available",
-                    "toolCallId": tc_id,
-                    "output": event.result,
-                    "providerExecuted": True,
-                })}
-                msg_id = str(uuid.uuid4())
-                yield {"data": json.dumps({"type": "text-start", "id": msg_id})}
-                streamed = False
-            elif isinstance(event, FinalResponse):
-                if not streamed:
-                    print(f"[DUBUG] FinalResponse SENT (not streamed before) for msg {msg_id}, text_len={len(event.text)}")
-                    yield {"data": json.dumps({"type": "text-delta", "id": msg_id, "delta": event.text})}
-                else:
-                    print(f"[DUBUG] FinalResponse SKIPPED (streamed before) for msg {msg_id}, text_len={len(event.text)}")
+                if isinstance(event, StreamChunk):
+                    streamed = True
+                    yield _sse({"type": "text-delta", "id": msg_id, "delta": event.text})
+                elif isinstance(event, ToolEvent):
+                    print(f"[DUBUG] ToolEvent: tool={event.tool}, streamed={streamed}, ending msg {msg_id}")
+                    yield _sse({"type": "text-end", "id": msg_id})
+                    tc_id = f"tc_{uuid.uuid4().hex[:12]}"
+                    yield _sse({
+                        "type": "tool-input-start",
+                        "toolCallId": tc_id,
+                        "toolName": event.tool,
+                        "providerExecuted": True,
+                    })
+                    yield _sse({
+                        "type": "tool-input-available",
+                        "toolCallId": tc_id,
+                        "toolName": event.tool,
+                        "input": event.input,
+                        "providerExecuted": True,
+                    })
+                    yield _sse({
+                        "type": "tool-output-available",
+                        "toolCallId": tc_id,
+                        "output": event.result,
+                        "providerExecuted": True,
+                    })
+                    msg_id = str(uuid.uuid4())
+                    yield _sse({"type": "text-start", "id": msg_id})
+                    streamed = False
+                elif isinstance(event, FinalResponse):
+                    if not streamed:
+                        print(f"[DUBUG] FinalResponse SENT (not streamed before) for msg {msg_id}, text_len={len(event.text)}")
+                        yield _sse({"type": "text-delta", "id": msg_id, "delta": event.text})
+                    else:
+                        print(f"[DUBUG] FinalResponse SKIPPED (streamed before) for msg {msg_id}, text_len={len(event.text)}")
 
-        yield {"data": json.dumps({"type": "text-end", "id": msg_id})}
-        yield {"data": json.dumps({"type": "finish", "finishReason": "stop"})}
+            yield _sse({"type": "text-end", "id": msg_id})
+            yield _sse({"type": "finish", "finishReason": "stop"})
+        except asyncio.CancelledError:
+            # Client disconnected — agent thread keeps running in background
+            # Thread's finally block saves session when done
+            raise
 
     return EventSourceResponse(event_generator())
+
+
+@app.get("/api/chat/stream/{session_id}")
+async def stream_session(session_id: str):
+    if session_id not in _sse_buffers and session_id not in _sse_done:
+        raise HTTPException(404, "Session not found or not running")
+
+    async def replay():
+        idx = 0
+        buf = _sse_buffers.get(session_id)
+        try:
+            while True:
+                current_len = len(buf) if buf else 0
+                while idx < current_len:
+                    yield {"data": json.dumps(buf[idx])}
+                    idx += 1
+                if session_id in _sse_done:
+                    break
+                await asyncio.sleep(0.3)
+        finally:
+            _sse_buffers.pop(session_id, None)
+            _sse_done.discard(session_id)
+
+    return EventSourceResponse(replay())
+
 
 # ── Models ──────────────────────────────────────────────────────────────────
 
@@ -194,12 +286,68 @@ def list_models():
 def list_sessions_api():
     sessions = list_sessions()
     for s in sessions:
-        full = load_session(s["id"])
-        if full:
-            s["routine_eligible"] = analyze_session_for_routine(full)["qualifies"]
+        if s["id"] in _active_sessions:
+            s["status"] = "running"
         else:
-            s["routine_eligible"] = False
+            full = load_session(s["id"])
+            if full:
+                s["status"] = full.get("status", "completed")
+                s["routine_eligible"] = analyze_session_for_routine(full)["qualifies"]
+            else:
+                s["status"] = "completed"
+                s["routine_eligible"] = False
     return {"sessions": sessions}
+
+@app.get("/api/sessions/search")
+def search_sessions(q: str = ""):
+    if not q.strip():
+        return list_sessions_api()
+    ql = q.lower()
+    sessions_dir = os.path.join(os.path.dirname(__file__), "sessions")
+    os.makedirs(sessions_dir, exist_ok=True)
+    results = []
+    for fname in os.listdir(sessions_dir):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(sessions_dir, fname)) as f:
+                s = json.load(f)
+        except Exception:
+            continue
+        text = json.dumps(s).lower()
+        if ql in text:
+            results.append({
+                "id": s["id"],
+                "title": s.get("title", "Untitled"),
+                "created": s.get("created", ""),
+                "updated": s.get("updated", ""),
+            })
+    results.sort(key=lambda x: x.get("updated", ""), reverse=True)
+    return {"sessions": results}
+
+@app.get("/api/sessions/{session_id}/export")
+def export_session(session_id: str):
+    s = load_session(session_id)
+    if not s:
+        raise HTTPException(404, "Session not found")
+    lines = [f"# {s.get('title', 'Chat')}", "", f"*Created: {s.get('created', '')}*", ""]
+    for m in s.get("messages", []):
+        role = m.get("role", "user")
+        content = m.get("content", "")
+        if role == "user":
+            lines.extend(["## User", "", content, ""])
+        elif role == "assistant":
+            lines.extend(["## Assistant", "", content, ""])
+        elif role == "tool_result" or role == "tool":
+            tool = m.get("tool", "tool")
+            inp = m.get("input", "")
+            out = m.get("content", "")
+            lines.extend([f"### Tool: {tool}", "", f"**Input:** {inp}", "", "**Output:**", "", "```", out[:2000], "```", ""])
+    return Response(
+        content="\n".join(lines),
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{session_id}.md"'},
+    )
 
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str):

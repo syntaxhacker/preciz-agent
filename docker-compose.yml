@@ -1,0 +1,49 @@
+services:
+  searxng:
+    image: searxng/searxng:latest
+    ports:
+      - "4000:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:4000
+    volumes:
+      - searxng-data:/etc/searxng
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1m"
+        max-file: "1"
+
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - REDDIT_CLIENT_ID=${REDDIT_CLIENT_ID}
+      - REDDIT_CLIENT_SECRET=${REDDIT_CLIENT_SECRET}
+      - REDDIT_USER_AGENT=${REDDIT_USER_AGENT}
+    depends_on:
+      - searxng
+    volumes:
+      - memory-data:/app/sessions
+      - memory-data:/app/routines
+      - memory-data:/app/memory
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - BACKEND_URL=http://backend:8000
+    depends_on:
+      - backend
+
+volumes:
+  searxng-data:
+  memory-data:

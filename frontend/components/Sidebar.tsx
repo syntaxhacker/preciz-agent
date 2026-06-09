@@ -35,6 +35,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
   const [selectMode, setSelectMode] = useState(false);
   const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
   const [suggesting, setSuggesting] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const animateRef = useRef(true);
 
   const load = useCallback(async () => {
@@ -52,7 +53,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
 
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 60000);
+    const t = window.setInterval(load, 5000);
     return () => window.clearInterval(t);
   }, [load]);
 
@@ -231,6 +232,27 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
         </button>
       </div>
 
+      {/* Search */}
+      <div style={{ padding: "0.5rem 1rem" }}>
+        <input
+          type="text"
+          placeholder="Search sessions..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          style={{
+            width: "100%",
+            padding: "0.35rem 0.5rem",
+            borderRadius: "var(--radius)",
+            border: `1px solid var(--sidebar-border)`,
+            background: "var(--sidebar)",
+            color: "var(--sidebar-foreground)",
+            fontSize: "0.75rem",
+            outline: "none",
+            boxSizing: "border-box",
+          }}
+        />
+      </div>
+
       {/* Sessions header with select-all and batch actions */}
       <div
         style={{
@@ -304,7 +326,10 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
 
       {/* Session list */}
       <div style={{ flex: 1, overflowY: "auto", padding: "0 0.5rem" }}>
-        {sessions.map((s, idx) => {
+        {(searchQuery
+          ? sessions.filter(s => s.title.toLowerCase().includes(searchQuery.toLowerCase()))
+          : sessions
+        ).map((s, idx) => {
           const isCurrent = currentSessionId === s.id;
           const isSelected = selectedIds.has(s.id);
           return (
@@ -353,6 +378,10 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
                 </span>
                 <span style={{ display: "block", fontSize: "0.6rem", color: "var(--sidebar-muted)", marginTop: "0.15rem", opacity: 0.7 }}>
                   {timeAgo(s.updated || s.created)}
+                  {s.model && <span style={{ marginLeft: "0.4rem" }}>{s.model.replace(/^openrouter\//, "").slice(0, 20)}</span>}
+                  {s.status === "running" && (
+                    <span title="Running" style={{ marginLeft: "0.4rem", color: "var(--green)", fontWeight: 600, fontSize: "0.7rem" }}>●</span>
+                  )}
                 </span>
               </button>
               {s.routine_eligible && (
@@ -386,6 +415,28 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
                   {suggesting === s.id ? "⏳" : "✨"}
                 </button>
               )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  window.open(`/api/sessions/${s.id}/export`, "_blank");
+                }}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--sidebar-muted)",
+                  cursor: "pointer",
+                  padding: "0.3rem 0.2rem",
+                  fontSize: "0.75rem",
+                  opacity: 0.6,
+                  transition: "opacity 0.15s",
+                  lineHeight: 1,
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.6"; }}
+                title="Export as markdown"
+              >
+                ⬇
+              </button>
               <button
                 onClick={() => handleDelete(s.id)}
                 style={{

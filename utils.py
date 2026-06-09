@@ -55,6 +55,7 @@ def list_sessions():
                         "title": s.get("title", "Untitled"),
                         "created": s.get("created", ""),
                         "updated": s.get("updated", ""),
+                        "model": s.get("model", ""),
                     })
             except (json.JSONDecodeError, KeyError):
                 continue
@@ -156,3 +157,30 @@ def build_routine_prompt_context(session: dict) -> str:
     if tool_types:
         context += f"\nTools used: {', '.join(sorted(tool_types))}"
     return context
+
+def update_memory_from_session(session: dict):
+    mem = load_memory()
+    feedback = mem.setdefault("tool_feedback", {})
+    for m in session.get("messages", []):
+        if m.get("role") == "tool_result":
+            tool = m.get("tool", "unknown")
+            content = m.get("content", "")
+            entry = feedback.setdefault(tool, {"success": 0, "error": 0, "total": 0})
+            entry["total"] += 1
+            if "error" in content[:100].lower() or "failed" in content[:100].lower():
+                entry["error"] += 1
+            else:
+                entry["success"] += 1
+    mem["tool_feedback"] = feedback
+    save_memory(mem)
+
+def build_memory_context() -> str:
+    mem = load_memory()
+    feedback = mem.get("tool_feedback", {})
+    if not feedback:
+        return ""
+    parts = ["## Learning from Past Sessions\nBased on previous tool calls:"]
+    for tool, stats in sorted(feedback.items()):
+        rate = stats["success"] / max(stats["total"], 1) * 100
+        parts.append(f"- {tool}: {stats['success']}/{stats['total']} successful ({rate:.0f}%)")
+    return "\n".join(parts)

@@ -1,38 +1,41 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { fetchRoutines, createRoutine, deleteRoutine, runRoutine, updateRoutine } from "@/lib/api";
 import type { Routine } from "@/types";
 
 const INTERVAL_OPTS: Record<string, number> = {
-  "Every 15 min": 15, "Every 30 min": 30, "Every 1 hour": 60,
-  "Every 2 hours": 120, "Every 4 hours": 240, "Every 8 hours": 480,
+  "15 min": 15, "30 min": 30, "1 hour": 60,
+  "2 hours": 120, "4 hours": 240, "8 hours": 480,
 };
 
 function fmtInterval(minutes: number): string {
-  if (minutes < 60) return `Every ${minutes} min`;
+  if (minutes < 60) return `Every ${minutes}min`;
   const h = minutes / 60;
-  return h === 1 ? "Every 1 hour" : `Every ${h} hours`;
+  return h === 1 ? "Every 1h" : `Every ${h}h`;
 }
 
-function fmtTime(iso: string | null): string {
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+function fmtNext(iso: string | null, lastRun: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  const now = new Date();
-  const diff = d.getTime() - now.getTime();
-  const absDiff = Math.abs(diff);
-  let rel = "";
-  if (absDiff < 60000) rel = "just now";
-  else {
-    const mins = Math.floor(absDiff / 60000);
-    const hrs = Math.floor(mins / 60);
-    const suffix = diff < 0 ? " ago" : "";
-    if (hrs > 0) rel = `${hrs}h ${mins % 60}m${suffix}`;
-    else rel = `${mins}m${suffix}`;
-  }
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return `${rel} (${time})`;
+  const diff = new Date(iso).getTime() - Date.now();
+  if (diff < 0) return lastRun ? "ready" : "—";
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "soon";
+  if (mins < 60) return `in ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  return `in ${hrs}h`;
 }
 
 interface Props {
@@ -41,17 +44,25 @@ interface Props {
   onCheckApi?: () => void;
 }
 
+type SortKey = "name" | "interval_minutes" | "last_run" | "next_run" | "results";
+
 export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Props) {
   const [routines, setRoutines] = useState<Routine[]>([]);
-  const [name, setName] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [interval, setInterval] = useState("Every 1 hour");
+  const [newName, setNewName] = useState("");
+  const [newPrompt, setNewPrompt] = useState("");
+  const [newInterval, setNewInterval] = useState("1 hour");
+  const [showForm, setShowForm] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
-  const [expandedResult, setExpandedResult] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editPrompt, setEditPrompt] = useState("");
   const [editInterval, setEditInterval] = useState(60);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("last_run");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -65,20 +76,32 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     return () => window.clearInterval(t);
   }, [load]);
 
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
   const handleCreate = async () => {
-    if (!name.trim() || !prompt.trim()) return;
+    if (!newName.trim() || !newPrompt.trim()) return;
     await createRoutine({
-      name: name.trim(),
-      prompt: prompt.trim(),
-      interval_minutes: INTERVAL_OPTS[interval] || 60,
+      name: newName.trim(),
+      prompt: newPrompt.trim(),
+      interval_minutes: INTERVAL_OPTS[newInterval] || 60,
     });
-    setName("");
-    setPrompt("");
+    setNewName("");
+    setNewPrompt("");
+    setShowForm(false);
     load();
   };
 
   const handleDelete = async (id: string) => {
     await deleteRoutine(id);
+    setMenuId(null);
     load();
   };
 
@@ -87,6 +110,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     setEditName(r.name);
     setEditPrompt(r.prompt);
     setEditInterval(r.interval_minutes);
+    setMenuId(null);
   };
 
   const handleSaveEdit = async (id: string) => {
@@ -104,12 +128,13 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     if (!r) return;
     try {
       await updateRoutine(id, { enabled: !r.enabled });
+      setMenuId(null);
       load();
     } catch {}
   };
 
   const handleRun = async (id: string) => {
-    const r = routines.find(r => r.id === id);
+    const r = routines.find(x => x.id === id);
     if (!r) return;
     if (onRunRoutine) {
       onRunRoutine(r.prompt);
@@ -121,71 +146,155 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
       } catch {}
       setRunning(null);
     }
+    setMenuId(null);
   };
 
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir(d => d === "asc" ? "desc" : "asc");
+    } else {
+      setSortKey(key);
+      setSortDir(key === "name" ? "asc" : "desc");
+    }
+  };
+
+  const sortArrow = (key: SortKey) => {
+    if (sortKey !== key) return "";
+    return sortDir === "asc" ? " ▲" : " ▼";
+  };
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    let list = routines;
+    if (q) {
+      list = list.filter(r =>
+        r.name.toLowerCase().includes(q) ||
+        r.prompt.toLowerCase().includes(q)
+      );
+    }
+    const sorted = [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "name") cmp = a.name.localeCompare(b.name);
+      else if (sortKey === "interval_minutes") cmp = a.interval_minutes - b.interval_minutes;
+      else if (sortKey === "last_run") cmp = (a.last_run || "").localeCompare(b.last_run || "");
+      else if (sortKey === "next_run") cmp = (a.next_run || "").localeCompare(b.next_run || "");
+      else if (sortKey === "results") cmp = (a.results?.length || 0) - (b.results?.length || 0);
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return sorted;
+  }, [routines, searchQuery, sortKey, sortDir]);
+
+  const iconBtn = (onClick: (e: React.MouseEvent) => void, label: string, title: string) => (
+    <button
+      onClick={onClick}
+      title={title}
+      style={{
+        background: "transparent", border: "none", color: "var(--muted-foreground)",
+        cursor: "pointer", padding: "0.2rem 0.35rem", borderRadius: "0.25rem",
+        fontSize: "0.85rem", lineHeight: 1,
+        transition: "color 0.15s, background 0.15s",
+      }}
+      onMouseEnter={(e) => { e.currentTarget.style.color = "var(--foreground)"; e.currentTarget.style.background = "var(--accent)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.color = "var(--muted-foreground)"; e.currentTarget.style.background = "transparent"; }}
+    >
+      {label}
+    </button>
+  );
+
+  const downloadSummary = (r: Routine) => {
+    const last = r.results?.[r.results.length - 1];
+    if (!last?.summary) return;
+    const blob = new Blob([last.summary], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${r.name.replace(/[^a-zA-Z0-9]/g, "_")}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setMenuId(null);
+  };
+
+  const colHeader = (key: SortKey, label: string) => (
+    <span
+      onClick={() => handleSort(key)}
+      style={{
+        cursor: "pointer", userSelect: "none",
+        color: sortKey === key ? "var(--foreground)" : undefined,
+        transition: "color 0.1s",
+      }}
+    >
+      {label}{sortArrow(key)}
+    </span>
+  );
+
   return (
-    <div style={{ padding: "1.5rem", overflowY: "auto", maxWidth: "50rem" }}>
-      <h2 style={{ fontSize: "1.1rem", margin: "0 0 1rem" }}>⏰ Routines</h2>
-
-      {apiOk === false && (
-        <div
-          style={{
-            padding: "0.75rem 1rem",
-            marginBottom: "1rem",
-            borderRadius: "var(--radius)",
-            background: "oklch(0.7 0.15 25 / 0.1)",
-            border: `1px solid oklch(0.7 0.15 25 / 0.2)`,
-            fontSize: "0.8rem",
-            color: "var(--destructive)",
-            textAlign: "center",
-          }}
-        >
-          ⚠ Server offline. Check that the API is running on port 8000.
-          <button
-            onClick={onCheckApi}
-            style={{
-              marginLeft: "0.5rem",
-              padding: "0.2rem 0.5rem",
-              borderRadius: "0.3rem",
-              border: "1px solid oklch(0.7 0.15 25 / 0.3)",
-              background: "transparent",
-              color: "var(--destructive)",
-              cursor: "pointer",
-              fontSize: "0.75rem",
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* Create form */}
-      <div style={{ background: "var(--tool-bg)", padding: "1rem", borderRadius: "0.5rem", border: "1px solid var(--border)", marginBottom: "1.5rem" }}>
-        <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.75rem", color: "#ccc" }}>New Routine</h3>
+    <div style={{ padding: "0 1.5rem", overflowY: "auto", flex: 1 }}>
+      {/* Header */}
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        padding: "0.75rem 0", borderBottom: "1px solid var(--border)",
+        position: "sticky", top: 0, background: "var(--background)", zIndex: 10,
+        gap: "0.75rem",
+      }}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--foreground)", flexShrink: 0 }}>
+          ⏰ Routines <span style={{ fontWeight: 400, color: "var(--muted-foreground)" }}>({routines.length})</span>
+        </span>
         <input
-          type="text" placeholder="Name" value={name}
-          onChange={(e) => setName(e.target.value)}
+          type="text" placeholder="Search..." value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
           style={{
-            width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.5rem",
-            borderRadius: "0.3rem", border: "1px solid var(--border)",
-            background: "#1a1a1a", color: "#eee", fontSize: "0.85rem",
+            flex: 1, maxWidth: "20rem", padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
+            border: "1px solid var(--border)", background: "var(--card)",
+            color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
           }}
         />
-        <textarea
-          placeholder="Prompt/Instructions" value={prompt}
-          onChange={(e) => setPrompt(e.target.value)} rows={3}
-          style={{
-            width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.5rem",
-            borderRadius: "0.3rem", border: "1px solid var(--border)",
-            background: "#1a1a1a", color: "#eee", fontSize: "0.85rem", resize: "vertical",
-          }}
-        />
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-          <select
-            value={interval} onChange={(e) => setInterval(e.target.value)}
+        {!showForm && (
+          <button
+            onClick={() => setShowForm(true)}
             style={{
-              padding: "0.35rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-              background: "#1a1a1a", color: "#eee", fontSize: "0.8rem",
+              background: "transparent", border: "none", color: "var(--muted-foreground)",
+              cursor: "pointer", fontSize: "0.78rem", padding: "0.3rem 0.5rem",
+              borderRadius: "0.25rem", transition: "color 0.15s", flexShrink: 0,
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.color = "var(--foreground)"}
+            onMouseLeave={(e) => e.currentTarget.style.color = "var(--muted-foreground)"}
+          >
+            + New
+          </button>
+        )}
+      </div>
+
+      {/* Inline create form */}
+      {showForm && (
+        <div style={{
+          display: "flex", gap: "0.4rem", alignItems: "center",
+          padding: "0.6rem 0", borderBottom: "1px solid var(--border)",
+          flexWrap: "wrap",
+        }}>
+          <input
+            type="text" placeholder="Name" value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            style={{
+              flex: 1, minWidth: 120, padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
+              border: "1px solid var(--border)", background: "var(--card)",
+              color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
+            }}
+          />
+          <input
+            type="text" placeholder="Prompt" value={newPrompt}
+            onChange={(e) => setNewPrompt(e.target.value)}
+            style={{
+              flex: 2, minWidth: 200, padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
+              border: "1px solid var(--border)", background: "var(--card)",
+              color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
+            }}
+          />
+          <select
+            value={newInterval} onChange={(e) => setNewInterval(e.target.value)}
+            style={{
+              padding: "0.3rem 0.4rem", borderRadius: "0.25rem", border: "1px solid var(--border)",
+              background: "var(--card)", color: "var(--foreground)", fontSize: "0.78rem",
+              outline: "none",
             }}
           >
             {Object.keys(INTERVAL_OPTS).map((k) => <option key={k}>{k}</option>)}
@@ -193,217 +302,295 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
           <button
             onClick={handleCreate}
             style={{
-              padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "none",
-              background: "#5b9aff", color: "#fff", cursor: "pointer", fontSize: "0.85rem",
+              padding: "0.3rem 0.6rem", borderRadius: "0.25rem", border: "none",
+              background: "var(--foreground)", color: "var(--background)",
+              cursor: "pointer", fontSize: "0.78rem", fontWeight: 500,
             }}
           >
-            Create Routine
+            Create
+          </button>
+          <button
+            onClick={() => setShowForm(false)}
+            style={{
+              background: "transparent", border: "none", color: "var(--muted-foreground)",
+              cursor: "pointer", fontSize: "0.85rem", padding: "0.2rem",
+            }}
+          >
+            ✕
           </button>
         </div>
+      )}
+
+      {/* Column headers */}
+      <div style={{
+        display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 2rem 3rem",
+        gap: "0.5rem", padding: "0.4rem 0", fontSize: "0.68rem",
+        color: "var(--muted-foreground)", textTransform: "uppercase",
+        letterSpacing: "0.05em", borderBottom: "1px solid var(--border)",
+      }}>
+        <span />
+        {colHeader("name", "Name")}
+        {colHeader("interval_minutes", "Schedule")}
+        {colHeader("last_run", "Last Run")}
+        {colHeader("next_run", "Upcoming")}
+        {colHeader("results", "#")}
+        <span />
       </div>
 
-      {/* All routines */}
-      {routines.length === 0 && (
-        <p style={{ fontSize: "0.85rem", color: "var(--sidebar-muted)", textAlign: "center", padding: "2rem" }}>
-          No routines yet. Create one above.
-        </p>
+      {/* Rows */}
+      {filtered.length === 0 && (
+        <div style={{ textAlign: "center", padding: "3rem", color: "var(--muted-foreground)", fontSize: "0.8rem" }}>
+          {searchQuery ? "No matching routines." : "No routines yet. Click [+ New] to create one."}
+        </div>
       )}
-      {routines.map((r) => {
+      {filtered.map((r) => {
         const isActive = r.enabled !== false;
+        const isRunning = running === r.id;
+        const isExpanded = expandedId === r.id;
+        const lastResult = r.results?.slice(-1)[0];
+        const hasValidLast = lastResult && lastResult.summary && lastResult.summary.length > 20;
+
         return (
-        <div key={r.id} style={{
-          background: "var(--tool-bg)", padding: "0.75rem 1rem", borderRadius: "0.5rem",
-          border: "1px solid var(--border)", marginBottom: "0.75rem",
-          opacity: isActive ? 1 : 0.55,
-        }}>
-          {editingId === r.id ? (
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
-                <input
-                  type="text" value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  style={{
-                    flex: 1, padding: "0.35rem 0.5rem", borderRadius: "0.3rem",
-                    border: "1px solid var(--border)", background: "#1a1a1a",
-                    color: "#eee", fontSize: "0.85rem",
-                  }}
-                />
-                <select
-                  value={editInterval}
-                  onChange={(e) => setEditInterval(Number(e.target.value))}
-                  style={{
-                    padding: "0.35rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-                    background: "#1a1a1a", color: "#eee", fontSize: "0.8rem",
-                  }}
-                >
-                  {Object.entries(INTERVAL_OPTS).map(([k, v]) => (
-                    <option key={k} value={v}>{k}</option>
-                  ))}
-                </select>
-              </div>
-              <textarea
-                value={editPrompt}
-                onChange={(e) => setEditPrompt(e.target.value)} rows={4}
-                style={{
-                  width: "100%", padding: "0.4rem 0.6rem", marginBottom: "0.5rem",
-                  borderRadius: "0.3rem", border: "1px solid var(--border)",
-                  background: "#1a1a1a", color: "#eee", fontSize: "0.85rem", resize: "vertical",
-                }}
-              />
-              <div style={{ display: "flex", gap: "0.4rem", justifyContent: "flex-end" }}>
-                <button onClick={() => setEditingId(null)}
-                  style={{
-                    padding: "0.3rem 0.8rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-                    background: "transparent", color: "#aaa", cursor: "pointer", fontSize: "0.78rem",
-                  }}
-                >
-                  Cancel
-                </button>
-                <button onClick={() => handleSaveEdit(r.id)}
-                  style={{
-                    padding: "0.3rem 0.8rem", borderRadius: "0.3rem", border: "none",
-                    background: "#5b9aff", color: "#fff", cursor: "pointer", fontSize: "0.78rem",
-                  }}
-                >
-                  Save
-                </button>
+          <div key={r.id}>
+            {/* Main row */}
+            <div
+              onClick={() => setExpandedId(isExpanded ? null : r.id)}
+              style={{
+                display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 2rem 3rem",
+                gap: "0.5rem", padding: "0.5rem 0", alignItems: "center",
+                borderBottom: "1px solid var(--border)",
+                cursor: "pointer", transition: "background 0.1s",
+                fontSize: "0.78rem",
+                opacity: isActive || isRunning ? 1 : 0.4,
+              }}
+              onMouseEnter={(e) => { if (editingId !== r.id) e.currentTarget.style.background = "var(--accent)"; }}
+              onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+            >
+              {/* Status */}
+              <span style={{
+                color: isRunning ? "var(--green)" : isActive ? (hasValidLast ? "var(--green)" : "var(--muted-foreground)") : "var(--muted-foreground)",
+                fontSize: "0.65rem", textAlign: "center",
+              }}>
+                {isRunning ? "○" : isActive ? (hasValidLast ? "●" : "○") : "—"}
+              </span>
+
+              {/* Name */}
+              <span style={{
+                color: isActive ? "var(--foreground)" : "var(--muted-foreground)",
+                fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+              }}>
+                {r.name}
+              </span>
+
+              {/* Schedule */}
+              <span style={{ color: "var(--muted-foreground)", fontSize: "0.72rem" }}>
+                {fmtInterval(r.interval_minutes)}
+              </span>
+
+              {/* Last run */}
+              <span style={{ color: "var(--muted-foreground)", fontSize: "0.72rem", display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                {r.last_run ? (
+                  <>
+                    {hasValidLast ? (
+                      <span style={{ color: "var(--green)", fontSize: "0.6rem" }}>✅</span>
+                    ) : (
+                      <span style={{ color: "var(--destructive)", fontSize: "0.6rem" }}>❌</span>
+                    )}
+                    {timeAgo(r.last_run)}
+                  </>
+                ) : (
+                  <span style={{ opacity: 0.5 }}>—</span>
+                )}
+              </span>
+
+              {/* Upcoming */}
+              <span style={{
+                color: !isActive ? "var(--muted-foreground)" : !r.next_run ? "var(--muted-foreground)" : "var(--foreground)",
+                fontSize: "0.72rem",
+              }}>
+                {!isActive ? "disabled" : fmtNext(r.next_run, r.last_run)}
+              </span>
+
+              {/* Runs count */}
+              <span style={{ color: "var(--muted-foreground)", fontSize: "0.72rem", textAlign: "center" }}>
+                {r.results?.length || 0}
+              </span>
+
+              {/* Actions */}
+              <div style={{ display: "flex", gap: "0.1rem", justifyContent: "flex-end" }}>
+                {iconBtn((e) => { e.stopPropagation(); handleRun(r.id); }, isRunning ? "⏳" : "▶", "Run now")}
+                <div style={{ position: "relative" }}>
+                  {iconBtn(
+                    (e) => { e.stopPropagation(); setMenuId(menuId === r.id ? null : r.id); },
+                    "⋮", "More"
+                  )}
+                  {menuId === r.id && (
+                    <div
+                      ref={menuRef}
+                      style={{
+                        position: "absolute", right: 0, top: "100%", zIndex: 50,
+                        background: "var(--card)", border: "1px solid var(--border)",
+                        borderRadius: "0.35rem", boxShadow: "var(--shadow-float)",
+                        minWidth: 140, padding: "0.25rem 0", fontSize: "0.78rem",
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <MenuItem onClick={() => { setExpandedId(isExpanded ? null : r.id); setMenuId(null); }}>
+                        {isExpanded ? "▲ Collapse runs" : "▼ Show runs"}
+                      </MenuItem>
+                      {lastResult?.session_id && (
+                        <Link
+                          to={`/chat?s=${lastResult.session_id}`}
+                          onClick={() => setMenuId(null)}
+                          style={{ display: "block", padding: "0.35rem 0.75rem", color: "var(--muted-foreground)", textDecoration: "none" }}
+                          onMouseEnter={(e) => e.currentTarget.style.background = "var(--accent)"}
+                          onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+                        >
+                          🔗 Latest session
+                        </Link>
+                      )}
+                      {lastResult?.summary && (
+                        <MenuItem onClick={() => downloadSummary(r)}>📥 Download summary</MenuItem>
+                      )}
+                      <MenuItem onClick={() => handleEdit(r)}>✏️ Edit</MenuItem>
+                      <MenuItem onClick={() => handleToggle(r.id)}>
+                        {isActive ? "⏸ Disable" : "▶ Enable"}
+                      </MenuItem>
+                      <MenuItem onClick={() => handleDelete(r.id)} style={{ color: "var(--destructive)" }}>
+                        🗑 Delete
+                      </MenuItem>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-          ) : (
-            <>
-              {/* Header row */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "0.4rem" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
-                  <button
-                    onClick={() => handleToggle(r.id)}
-                    title={isActive ? "Disable" : "Enable"}
+
+            {/* Editing inline form */}
+            {editingId === r.id && (
+              <div style={{
+                display: "flex", gap: "0.4rem", alignItems: "flex-start",
+                padding: "0.6rem 0 0.6rem 2rem", borderBottom: "1px solid var(--border)",
+                flexDirection: "column",
+              }}>
+                <div style={{ display: "flex", gap: "0.4rem", width: "100%", alignItems: "center" }}>
+                  <input type="text" value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
                     style={{
-                      width: 28,
-                      height: 16,
-                      borderRadius: "8px",
-                      border: "none",
-                      background: isActive ? "#22c55e" : "var(--border)",
-                      cursor: "pointer",
-                      position: "relative",
-                      transition: "background 0.2s",
-                      flexShrink: 0,
-                      padding: 0,
+                      flex: 1, padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
+                      border: "1px solid var(--border)", background: "var(--card)",
+                      color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
+                    }}
+                  />
+                  <select value={editInterval}
+                    onChange={(e) => setEditInterval(Number(e.target.value))}
+                    style={{
+                      padding: "0.3rem 0.4rem", borderRadius: "0.25rem",
+                      border: "1px solid var(--border)", background: "var(--card)",
+                      color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
                     }}
                   >
+                    {Object.entries(INTERVAL_OPTS).map(([k, v]) => (
+                      <option key={k} value={v}>{k}</option>
+                    ))}
+                  </select>
+                </div>
+                <textarea value={editPrompt}
+                  onChange={(e) => setEditPrompt(e.target.value)} rows={2}
+                  style={{
+                    width: "100%", padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
+                    border: "1px solid var(--border)", background: "var(--card)",
+                    color: "var(--foreground)", fontSize: "0.78rem", resize: "vertical",
+                    outline: "none",
+                  }}
+                />
+                <div style={{ display: "flex", gap: "0.4rem" }}>
+                  <button onClick={() => handleSaveEdit(r.id)}
+                    style={{
+                      padding: "0.3rem 0.6rem", borderRadius: "0.25rem", border: "none",
+                      background: "var(--foreground)", color: "var(--background)",
+                      cursor: "pointer", fontSize: "0.78rem",
+                    }}
+                  >
+                    Save
+                  </button>
+                  <button onClick={() => setEditingId(null)}
+                    style={{
+                      padding: "0.3rem 0.6rem", borderRadius: "0.25rem",
+                      border: "1px solid var(--border)", background: "transparent",
+                      color: "var(--muted-foreground)", cursor: "pointer", fontSize: "0.78rem",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Runs inline (when expanded) */}
+            {isExpanded && r.results?.length > 0 && (
+              <div style={{
+                borderBottom: "1px solid var(--border)",
+                padding: "0.25rem 0 0.25rem 2rem",
+              }}>
+                {r.results.slice(-5).reverse().map((res, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex", alignItems: "center", gap: "0.35rem",
+                      padding: "0.2rem 0", fontSize: "0.72rem", color: "var(--muted-foreground)",
+                      cursor: res.session_id ? "pointer" : "default",
+                    }}
+                    onClick={() => {
+                      if (res.session_id) {
+                        window.location.hash = `#/chat?s=${res.session_id}`;
+                      }
+                    }}
+                  >
+                    <span style={{ color: (res.summary && res.summary.length > 20) ? "var(--green)" : "var(--destructive)", fontSize: "0.6rem" }}>
+                      {(res.summary && res.summary.length > 20) ? "●" : "✕"}
+                    </span>
+                    <span style={{ flexShrink: 0 }}>{res.ran_at ? timeAgo(res.ran_at) : "?"}</span>
                     <span style={{
-                      position: "absolute",
-                      top: 2,
-                      left: isActive ? 14 : 2,
-                      width: 12,
-                      height: 12,
-                      borderRadius: "50%",
-                      background: "#fff",
-                      transition: "left 0.2s",
-                    }} />
-                  </button>
-                  <strong style={{ fontSize: "0.9rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {r.name}
-                  </strong>
-                </div>
-                <div style={{ display: "flex", gap: "0.4rem", flexShrink: 0 }}>
-                  <button
-                    onClick={() => handleEdit(r)}
-                    style={{
-                      padding: "0.25rem 0.6rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-                      background: "transparent", color: "#aaa", cursor: "pointer",
-                      fontSize: "0.78rem",
-                    }}
-                  >
-                    ✏️
-                  </button>
-                  <button
-                    onClick={() => handleRun(r.id)} disabled={running === r.id || !isActive}
-                    style={{
-                      padding: "0.25rem 0.6rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-                      background: "transparent", color: "#eee", cursor: running === r.id || !isActive ? "default" : "pointer",
-                      fontSize: "0.78rem", opacity: running === r.id || !isActive ? 0.5 : 1,
-                    }}
-                  >
-                    {running === r.id ? "⏳..." : "▶ Run Now"}
-                  </button>
-                  <button
-                    onClick={() => handleDelete(r.id)}
-                    style={{
-                      padding: "0.25rem 0.6rem", borderRadius: "0.3rem", border: "1px solid transparent",
-                      background: "transparent", color: "#ff5a5a", cursor: "pointer", fontSize: "0.78rem",
-                    }}
-                  >
-                    🗑
-                  </button>
-                  <button
-                    onClick={() => { setName(r.name); setPrompt(r.prompt); setInterval(fmtInterval(r.interval_minutes)); }}
-                    title="Clone to new routine"
-                    style={{
-                      padding: "0.25rem 0.5rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
-                      background: "transparent", color: "#aaa", cursor: "pointer",
-                      fontSize: "0.78rem",
-                    }}
-                  >
-                    📋
-                  </button>
-                </div>
+                      overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0,
+                    }}>
+                      {(res.summary || "").replace(/^#+\s*/gm, "").replace(/\*\*/g, "").slice(0, 100).replace(/\n/g, " ").trim()}
+                    </span>
+                    {res.session_id && <span style={{ flexShrink: 0, fontSize: "0.65rem" }}>→</span>}
+                  </div>
+                ))}
               </div>
+            )}
 
-              {/* Meta row */}
-              <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", fontSize: "0.75rem", color: "var(--sidebar-muted)", marginBottom: "0.3rem" }}>
-                <span>{fmtInterval(r.interval_minutes)}</span>
-                <span>Last: {r.last_run ? fmtTime(r.last_run) : "never"}</span>
-                <span>Next: {r.next_run ? fmtTime(r.next_run) : "not scheduled"}</span>
-                {!isActive && <span style={{ color: "#ff5a5a" }}>Disabled</span>}
+            {/* Empty expanded state */}
+            {isExpanded && (!r.results || r.results.length === 0) && (
+              <div style={{
+                borderBottom: "1px solid var(--border)",
+                padding: "0.4rem 0 0.4rem 2rem", fontSize: "0.72rem",
+                color: "var(--muted-foreground)",
+              }}>
+                No runs yet. Click ▶ to run.
               </div>
-
-              {/* Prompt preview */}
-              <p style={{ fontSize: "0.78rem", color: "var(--sidebar-muted)", margin: "0.2rem 0" }}>
-                📝 {r.prompt.slice(0, 120)}{r.prompt.length > 120 ? "..." : ""}
-              </p>
-            </>
-          )}
-
-          {/* Results toggle */}
-          {r.results?.length > 0 && (
-            <>
-              <button
-                onClick={() => setExpandedResult(expandedResult === r.id ? null : r.id)}
-                style={{
-                  background: "transparent", border: "none", color: "#5b9aff",
-                  cursor: "pointer", fontSize: "0.78rem", padding: 0, marginTop: "0.2rem",
-                }}
-              >
-                {expandedResult === r.id ? "▲ Hide results" : `▼ ${r.results.length} result(s)`}
-              </button>
-              {expandedResult === r.id && (
-                <div style={{ marginTop: "0.5rem", fontSize: "0.8rem", color: "#aaa" }}>
-                  {r.results.slice(-3).reverse().map((res, i) => (
-                    <div key={i} style={{ marginBottom: "0.5rem", padding: "0.5rem", background: "#1a1a1a", borderRadius: "0.3rem" }}>
-                      <p style={{ margin: "0 0 0.3rem", fontSize: "0.75rem", color: "var(--sidebar-muted)" }}>
-                        {res.ran_at?.slice(0, 16)}
-                        {res.session_id && (
-                          <Link
-                            to={`/chat?s=${res.session_id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ marginLeft: "0.5rem", color: "#5b9aff", textDecoration: "none", cursor: "pointer" }}
-                          >
-                            🔗 Session
-                          </Link>
-                        )}
-                      </p>
-                      <p style={{ margin: 0 }}>{res.summary?.slice(0, 300)}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+            )}
+          </div>
         );
       })}
+    </div>
+  );
+}
 
-
+function MenuItem({ onClick, children, style }: { onClick: () => void; children: React.ReactNode; style?: React.CSSProperties }) {
+  return (
+    <div
+      onClick={onClick}
+      style={{
+        padding: "0.35rem 0.75rem", cursor: "pointer",
+        color: "var(--muted-foreground)", transition: "background 0.1s",
+        ...style,
+      }}
+      onMouseEnter={(e) => e.currentTarget.style.background = "var(--accent)"}
+      onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+    >
+      {children}
     </div>
   );
 }

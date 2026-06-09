@@ -24,7 +24,9 @@ export interface SessionSummary {
   title: string;
   created: string;
   updated: string;
+  status?: string;
   routine_eligible?: boolean;
+  model?: string;
 }
 
 export interface ModelInfo {

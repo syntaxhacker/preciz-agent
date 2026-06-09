@@ -1,0 +1,187 @@
+{
+  "national_general": {
+    "label": "National / General",
+    "subreddits": [
+      {"name": "india", "subscribers": 3400000},
+      {"name": "indiasocial", "subscribers": 1600000},
+      {"name": "AskIndia", "subscribers": 840000},
+      {"name": "IndiaNostalgia", "subscribers": 520000},
+      {"name": "IndiaTrending", "subscribers": 450000},
+      {"name": "IncredibleIndia", "subscribers": 400000},
+      {"name": "IndianHistory", "subscribers": 390000},
+      {"name": "AajMaineJana", "subscribers": 290000},
+      {"name": "ZyadaKuchNai", "subscribers": 130000}
+    ]
+  },
+  "cities_states": {
+    "label": "Cities / States",
+    "subreddits": [
+      {"name": "delhi", "subscribers": 1300000},
+      {"name": "bangalore", "subscribers": 1000000},
+      {"name": "mumbai", "subscribers": 1000000},
+      {"name": "chennai", "subscribers": 546000},
+      {"name": "hyderabad", "subscribers": 546000},
+      {"name": "Kerala", "subscribers": 513000},
+      {"name": "kolkata", "subscribers": 425000},
+      {"name": "TamilNadu", "subscribers": 306000},
+      {"name": "pune", "subscribers": 249000},
+      {"name": "Maharashtra", "subscribers": 223000},
+      {"name": "bihar", "subscribers": 221000},
+      {"name": "ahmedabad", "subscribers": 189000},
+      {"name": "lucknow", "subscribers": 176000},
+      {"name": "Goa", "subscribers": 144000},
+      {"name": "Uttarakhand", "subscribers": 124000},
+      {"name": "assam", "subscribers": 124000},
+      {"name": "gurgaon", "subscribers": 123000},
+      {"name": "karnataka", "subscribers": 121000},
+      {"name": "Rajasthan", "subscribers": 115000},
+      {"name": "HimachalPradesh", "subscribers": 112000},
+      {"name": "Chandigarh", "subscribers": 106000},
+      {"name": "gujarat", "subscribers": 101000},
+      {"name": "Odisha", "subscribers": 100000},
+      {"name": "uttarpradesh", "subscribers": 100000},
+      {"name": "Northeastindia", "subscribers": 100000}
+    ]
+  },
+  "political": {
+    "label": "Political",
+    "subreddits": [
+      {"name": "IndiaSpeaks", "subscribers": 1100000},
+      {"name": "unitedstatesofindia", "subscribers": 550000},
+      {"name": "indianews", "subscribers": 250000},
+      {"name": "indiadiscussion", "subscribers": 130000},
+      {"name": "CriticalThinkingIndia", "subscribers": 100000}
+    ]
+  },
+  "entertainment": {
+    "label": "Entertainment",
+    "subreddits": [
+      {"name": "bollywood", "subscribers": 1400000},
+      {"name": "BollywoodFashion", "subscribers": 606000},
+      {"name": "AnimeMirchi", "subscribers": 559000},
+      {"name": "animeindian", "subscribers": 494000},
+      {"name": "BollywoodMusic", "subscribers": 460000},
+      {"name": "IndianOTTbestof", "subscribers": 358000},
+      {"name": "MalayalamMovies", "subscribers": 326000},
+      {"name": "kollywood", "subscribers": 314000},
+      {"name": "IndianHipHopHeads", "subscribers": 310000},
+      {"name": "tollywood", "subscribers": 307000},
+      {"name": "IndianCinema", "subscribers": 276000},
+      {"name": "sharktankindia", "subscribers": 242000},
+      {"name": "biggboss", "subscribers": 211000},
+      {"name": "IndianTellyTalk", "subscribers": 187000},
+      {"name": "DHHMemes", "subscribers": 105000},
+      {"name": "punjabimusic", "subscribers": 100000}
+    ]
+  },
+  "sports": {
+    "label": "Sports",
+    "subreddits": [
+      {"name": "IndiaCricket", "subscribers": 1500000},
+      {"name": "ipl", "subscribers": 793000},
+      {"name": "CricketShitpost", "subscribers": 598000},
+      {"name": "indiansports", "subscribers": 411000},
+      {"name": "IndianFootball", "subscribers": 236000},
+      {"name": "RCB", "subscribers": 198000},
+      {"name": "csk", "subscribers": 151000},
+      {"name": "chessindia", "subscribers": 131000}
+    ]
+  },
+  "finance": {
+    "label": "Finance / Investments",
+    "subreddits": [
+      {"name": "IndianStockMarket", "subscribers": 1300000},
+      {"name": "IndiaInvestments", "subscribers": 919000},
+      {"name": "personalfinanceindia", "subscribers": 552000},
+      {"name": "IndianStreetBets", "subscribers": 525000},
+      {"name": "beermoneyindia", "subscribers": 341000},
+      {"name": "CreditCardsIndia", "subscribers": 334000},
+      {"name": "CryptoIndia", "subscribers": 313000},
+      {"name": "FIREIndia", "subscribers": 216000},
+      {"name": "StockMarketIndia", "subscribers": 209000},
+      {"name": "IndiaTax", "subscribers": 201000},
+      {"name": "mutualfunds", "subscribers": 129000},
+      {"name": "BitcoinIndia", "subscribers": 127000},
+      {"name": "FatFIREIndia", "subscribers": 122000},
+      {"name": "IndianStocks", "subscribers": 113000},
+      {"name": "Frugal_Ind", "subscribers": 100000}
+    ]
+  },
+  "career_academics": {
+    "label": "Career / Academics",
+    "subreddits": [
+      {"name": "developersIndia", "subscribers": 1500000},
+      {"name": "JEENEETards", "subscribers": 511000},
+      {"name": "UPSC", "subscribers": 392000},
+      {"name": "StartUpIndia", "subscribers": 383000},
+      {"name": "CBSE", "subscribers": 360000},
+      {"name": "Btechtards", "subscribers": 354000},
+      {"name": "indianmedschool", "subscribers": 332000},
+      {"name": "CATpreparation", "subscribers": 294000},
+      {"name": "Indian_Academia", "subscribers": 252000},
+      {"name": "JEE", "subscribers": 234000},
+      {"name": "IndiaCareers", "subscribers": 227000},
+      {"name": "BITSPilani", "subscribers": 203000},
+      {"name": "Indians_StudyAbroad", "subscribers": 105000},
+      {"name": "IndianWorkplace", "subscribers": 103000},
+      {"name": "ICSE", "subscribers": 100000},
+      {"name": "CharteredAccountants", "subscribers": 100000},
+      {"name": "IndiaBusiness", "subscribers": 100000},
+      {"name": "smallbusinessindia", "subscribers": 100000}
+    ]
+  },
+  "lifestyle_travel": {
+    "label": "Lifestyle / Travel",
+    "subreddits": [
+      {"name": "desitravellers", "subscribers": 248000},
+      {"name": "Fitness_India", "subscribers": 234000},
+      {"name": "india_tourism", "subscribers": 220000},
+      {"name": "DesiKeto", "subscribers": 116000},
+      {"name": "SoloTravel_India", "subscribers": 100000},
+      {"name": "indianfitness", "subscribers": 100000}
+    ]
+  },
+  "automobiles": {
+    "label": "Automobiles / Commute",
+    "subreddits": [
+      {"name": "CarsIndia", "subscribers": 650000},
+      {"name": "indianrailways", "subscribers": 360000},
+      {"name": "indianbikes", "subscribers": 323000},
+      {"name": "AirTravelIndia", "subscribers": 160000}
+    ]
+  },
+  "art_literature": {
+    "label": "Art / Literature / Food",
+    "subreddits": [
+      {"name": "Indianbooks", "subscribers": 396000},
+      {"name": "IndianArtAndThinking", "subscribers": 340000},
+      {"name": "indiafood", "subscribers": 316000},
+      {"name": "IndianArtAI", "subscribers": 211000},
+      {"name": "hindi", "subscribers": 209000},
+      {"name": "IndianFoodPhotos", "subscribers": 152000},
+      {"name": "IndiaCoffee", "subscribers": 145000},
+      {"name": "PhotographyIndia", "subscribers": 126000},
+      {"name": "IndiansRead", "subscribers": 100000}
+    ]
+  },
+  "tech_gaming": {
+    "label": "Tech / Gaming",
+    "subreddits": [
+      {"name": "IndiaTech", "subscribers": 715000},
+      {"name": "IndianGaming", "subscribers": 591000},
+      {"name": "GadgetsIndia", "subscribers": 538000},
+      {"name": "Indiangamers", "subscribers": 310000},
+      {"name": "XboxIndia", "subscribers": 188000},
+      {"name": "IndiaPS5", "subscribers": 140000}
+    ]
+  },
+  "misc": {
+    "label": "Miscellaneous",
+    "subreddits": [
+      {"name": "ISRO", "subscribers": 446000},
+      {"name": "LegalAdviceIndia", "subscribers": 282000},
+      {"name": "hinduism", "subscribers": 197000},
+      {"name": "indianrealestate", "subscribers": 100000}
+    ]
+  }
+}
