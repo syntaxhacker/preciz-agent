@@ -59,7 +59,7 @@ def list_sessions():
                     })
             except (json.JSONDecodeError, KeyError):
                 continue
-    sessions.sort(key=lambda x: x.get("updated", ""), reverse=True)
+    sessions.sort(key=lambda x: x.get("created", ""), reverse=True)
     return sessions
 
 def delete_session(session_id):
