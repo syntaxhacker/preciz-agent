@@ -99,6 +99,15 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     load();
   };
 
+  const handleToggle = async (id: string) => {
+    const r = routines.find(x => x.id === id);
+    if (!r) return;
+    try {
+      await updateRoutine(id, { enabled: !r.enabled });
+      load();
+    } catch {}
+  };
+
   const handleRun = async (id: string) => {
     const r = routines.find(r => r.id === id);
     if (!r) return;
@@ -265,10 +274,33 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
               {/* Header row */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "0.4rem" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
-                  <span style={{
-                    width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
-                    background: isActive ? "oklch(0.7 0.15 145)" : "oklch(0.5 0 0)",
-                  }} />
+                  <button
+                    onClick={() => handleToggle(r.id)}
+                    title={isActive ? "Disable" : "Enable"}
+                    style={{
+                      width: 28,
+                      height: 16,
+                      borderRadius: "8px",
+                      border: "none",
+                      background: isActive ? "#22c55e" : "var(--border)",
+                      cursor: "pointer",
+                      position: "relative",
+                      transition: "background 0.2s",
+                      flexShrink: 0,
+                      padding: 0,
+                    }}
+                  >
+                    <span style={{
+                      position: "absolute",
+                      top: 2,
+                      left: isActive ? 14 : 2,
+                      width: 12,
+                      height: 12,
+                      borderRadius: "50%",
+                      background: "#fff",
+                      transition: "left 0.2s",
+                    }} />
+                  </button>
                   <strong style={{ fontSize: "0.9rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                     {r.name}
                   </strong>
@@ -302,6 +334,17 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                     }}
                   >
                     🗑
+                  </button>
+                  <button
+                    onClick={() => { setName(r.name); setPrompt(r.prompt); setInterval(fmtInterval(r.interval_minutes)); }}
+                    title="Clone to new routine"
+                    style={{
+                      padding: "0.25rem 0.5rem", borderRadius: "0.3rem", border: "1px solid var(--border)",
+                      background: "transparent", color: "#aaa", cursor: "pointer",
+                      fontSize: "0.78rem",
+                    }}
+                  >
+                    📋
                   </button>
                 </div>
               </div>

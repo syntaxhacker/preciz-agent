@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { fetchModels, fetchSessions, deleteSession, deleteSessions, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
-import { Trash2, RefreshCw, Plus, MessageSquare, X } from "lucide-react";
+import { Trash2, RefreshCw, Plus, MessageSquare } from "lucide-react";
 
 function timeAgo(iso: string): string {
   const now = Date.now();
@@ -32,6 +32,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectMode, setSelectMode] = useState(false);
   const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
   const [suggesting, setSuggesting] = useState<string | null>(null);
   const animateRef = useRef(true);
@@ -230,67 +231,74 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
         </button>
       </div>
 
-      {/* Sessions header with select-all and batch delete */}
+      {/* Sessions header with select-all and batch actions */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           padding: "0.5rem 0.75rem",
-          borderBottom: selectedIds.size > 0 ? `1px solid var(--sidebar-border)` : "none",
+          borderBottom: selectMode ? `1px solid var(--sidebar-border)` : "none",
           transition: "border-color 0.2s",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={toggleSelectAll}
-            className="checkbox-custom"
-            title="Select all"
-          />
+          {selectMode && (
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleSelectAll}
+              className="checkbox-custom"
+              title="Select all"
+            />
+          )}
           <span style={{ fontSize: "0.65rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--sidebar-muted)" }}>
-            {selectedIds.size > 0 ? `${selectedIds.size} selected` : "Sessions"}
+            {selectMode && selectedIds.size > 0 ? `${selectedIds.size} selected` : "Sessions"}
           </span>
         </div>
-        {selectedIds.size > 0 && (
-          <div style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
+        {selectMode ? (
+          <div style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}>
+            {selectedIds.size > 0 && (
+              <button
+                onClick={handleBatchDelete}
+                style={{
+                  background: "transparent", border: "none",
+                  color: "var(--destructive)", cursor: "pointer",
+                  padding: "0.2rem 0.35rem", borderRadius: "var(--radius)",
+                  fontSize: "0.7rem", display: "flex", alignItems: "center", gap: "0.2rem",
+                }}
+                title="Delete selected"
+              >
+                <Trash2 size={11} /> Delete
+              </button>
+            )}
             <button
-              onClick={handleBatchDelete}
+              onClick={() => { setSelectedIds(new Set()); setSelectMode(false); }}
               style={{
-                background: "transparent",
-                border: "none",
-                color: "var(--destructive)",
-                cursor: "pointer",
-                padding: "0.2rem 0.3rem",
-                borderRadius: "var(--radius)",
-                fontSize: "0.7rem",
-                display: "flex",
-                alignItems: "center",
-                gap: "0.2rem",
-                transition: "opacity 0.15s",
+                background: "transparent", border: "none",
+                color: "var(--sidebar-muted)", cursor: "pointer",
+                padding: "0.2rem 0.35rem", borderRadius: "var(--radius)",
+                fontSize: "0.65rem",
               }}
-              title="Delete selected"
             >
-              <Trash2 size={11} /> Delete
-            </button>
-            <button
-              onClick={() => setSelectedIds(new Set())}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "var(--sidebar-muted)",
-                cursor: "pointer",
-                padding: "0.2rem",
-                borderRadius: "var(--radius)",
-                display: "flex",
-                transition: "color 0.15s",
-              }}
-              title="Clear selection"
-            >
-              <X size={12} />
+              Done
             </button>
           </div>
+        ) : (
+          <button
+            onClick={() => setSelectMode(true)}
+            style={{
+              background: "transparent", border: "none",
+              color: "var(--sidebar-muted)", cursor: "pointer",
+              padding: "0.2rem 0.35rem", borderRadius: "var(--radius)",
+              fontSize: "0.65rem",
+              transition: "color 0.15s",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--sidebar-foreground)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--sidebar-muted)"; }}
+          >
+            Select
+          </button>
         )}
       </div>
 
@@ -318,7 +326,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
                 checked={isSelected}
                 onChange={() => toggleSelect(s.id)}
                 className="checkbox-custom"
-                style={{ marginLeft: "0.4rem" }}
+                style={{ marginLeft: "0.4rem", opacity: selectMode ? 1 : 0, width: selectMode ? undefined : 0 }}
               />
               <button
                 onClick={() => handleSelectSession(s)}
