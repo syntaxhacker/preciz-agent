@@ -17,6 +17,7 @@ interface Props {
   apiOk?: boolean | null;
   onCheckApi?: () => void;
   onSessionReady?: (id: string) => void;
+  onShowMermaid?: (code: string) => void;
 }
 
 
@@ -32,7 +33,7 @@ function stripSuggestions(text: string): string {
   return (text.substring(0, idx) + text.substring(end + 3)).trim();
 }
 
-export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, onPromptConsumed, apiOk, onCheckApi, onSessionReady }: Props) {
+export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, onPromptConsumed, apiOk, onCheckApi, onSessionReady, onShowMermaid }: Props) {
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [editIndex, setEditIndex] = useState<number | null>(null);
@@ -405,6 +406,7 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
               onEdit={handleEdit}
               onEditSubmit={handleEditSubmit}
               onEditCancel={handleEditCancel}
+              onShowMermaid={onShowMermaid}
             />
           ))}
 

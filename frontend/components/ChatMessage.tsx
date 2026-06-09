@@ -9,6 +9,26 @@ import SparklesIcon from "./SparklesIcon";
 import Shimmer from "./Shimmer";
 import React, { useState, useMemo, useEffect } from "react";
 
+const baseComponents: Parameters<typeof ReactMarkdown>[0]["components"] = {
+  code({ className, children, ...props }) {
+    if (className?.includes("language-mermaid")) {
+      return (
+        <span
+          style={{
+            display: "inline-flex", alignItems: "center", gap: "0.35rem",
+            padding: "0.25rem 0.6rem", borderRadius: "0.25rem",
+            background: "var(--muted)", border: "1px solid var(--border)",
+            color: "var(--muted-foreground)", fontSize: "0.78rem",
+          }}
+        >
+          📊 Mermaid diagram
+        </span>
+      );
+    }
+    return <code className={className} {...props}>{children}</code>;
+  },
+};
+
 interface Props {
   msg: UIMessage;
   isLoading?: boolean;
@@ -17,6 +37,7 @@ interface Props {
   onEdit?: (index: number, text: string) => void;
   onEditSubmit?: (index: number, text: string) => void;
   onEditCancel?: () => void;
+  onShowMermaid?: (code: string) => void;
 }
 
 function textContent(msg: UIMessage): string {
@@ -336,7 +357,7 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
                   }}
                 >
                   <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.7rem" }}>
-                    {displayOutput.length > 2000 ? <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput}</ReactMarkdown>}
+                    {displayOutput.length > 2000 ? <ReactMarkdown components={baseComponents} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput.slice(0, 2000) + "\n\n*...truncated*"}</ReactMarkdown> : <ReactMarkdown components={baseComponents} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput}</ReactMarkdown>}
                   </div>
                 </div>
               )}
@@ -348,7 +369,7 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
   );
 });
 
-export default React.memo(function ChatMessage({ msg, isLoading, index, isEditing, onEdit, onEditSubmit, onEditCancel }: Props) {
+export default React.memo(function ChatMessage({ msg, isLoading, index, isEditing, onEdit, onEditSubmit, onEditCancel, onShowMermaid }: Props) {
   const isUser = msg.role === "user";
   const isAssistant = msg.role === "assistant";
   const rawText = useMemo(() => stripSuggestions(textContent(msg)), [msg.parts]);
@@ -357,6 +378,32 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
     () => msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-")),
     [msg.parts]
   );
+
+  const components: Parameters<typeof ReactMarkdown>[0]["components"] = {
+    code({ className, children, ...props }) {
+      if (className?.includes("language-mermaid")) {
+        const code = String(children).replace(/\n$/, "");
+        return (
+          <span
+            onClick={(e) => { e.stopPropagation(); onShowMermaid?.(code); }}
+            style={{
+              display: "inline-flex", alignItems: "center", gap: "0.35rem",
+              padding: "0.25rem 0.6rem", borderRadius: "0.25rem",
+              background: "var(--muted)", border: "1px solid var(--border)",
+              color: "var(--muted-foreground)", fontSize: "0.78rem",
+              cursor: onShowMermaid ? "pointer" : "default",
+              transition: "color 0.15s",
+            }}
+            onMouseEnter={(e) => { if (onShowMermaid) e.currentTarget.style.color = "var(--foreground)"; }}
+            onMouseLeave={(e) => { if (onShowMermaid) e.currentTarget.style.color = "var(--muted-foreground)"; }}
+          >
+            📊 Mermaid diagram {onShowMermaid && <span style={{ fontSize: "0.65rem" }}>→</span>}
+          </span>
+        );
+      }
+      return <code className={className} {...props}>{children}</code>;
+    },
+  };
   const hasTools = tools.length > 0;
   const isThinking = isAssistant && isLoading && !text && !hasTools;
   const isSynthesizing = isAssistant && isLoading && hasTools && !text;
@@ -465,7 +512,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
               </div>
             ) : (
               <div className="markdown-content" onClick={handleSourceClick}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
               </div>
             )}
           </div>
@@ -541,7 +588,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
             ))}
             {!hasTools && text && (
               <div className="markdown-content" onClick={handleSourceClick}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
               </div>
             )}
             {!hasTools && !text && (
@@ -595,7 +642,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
           {/* Text content */}
           {text && (
             <div className="markdown-content" onClick={handleSourceClick}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+              <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
             </div>
           )}
         </div>

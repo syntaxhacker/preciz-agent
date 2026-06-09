@@ -5,6 +5,7 @@ import { HashRouter, Link, useLocation, useNavigate, useSearchParams } from "rea
 import Sidebar from "@/components/Sidebar";
 import ChatContainer from "@/components/ChatContainer";
 import RoutinesManager from "@/components/RoutinesManager";
+import MermaidDiagram from "@/components/MermaidDiagram";
 import { listenApiStatus } from "@/lib/api";
 
 function AppInner() {
@@ -21,6 +22,7 @@ function AppInner() {
     }
     return "openrouter/owl-alpha";
   });
+  const [mermaidCode, setMermaidCode] = useState<string | null>(null);
 
   const handleModelChange = (m: string) => {
     setModel(m);
@@ -156,6 +158,7 @@ function AppInner() {
               onSessionReady={handleSessionReady}
               apiOk={apiOk}
               onCheckApi={checkApi}
+              onShowMermaid={setMermaidCode}
             />
           ) : (
             <RoutinesManager
@@ -166,6 +169,36 @@ function AppInner() {
           )}
         </div>
       </main>
+      {mermaidCode && (
+        <div style={{
+          width: "28rem", minWidth: "28rem", borderLeft: "1px solid var(--border)",
+          background: "var(--background)", display: "flex", flexDirection: "column",
+          overflow: "hidden",
+        }}>
+          <div style={{
+            display: "flex", alignItems: "center", justifyContent: "space-between",
+            padding: "0.6rem 1rem", borderBottom: "1px solid var(--border)",
+            fontSize: "0.78rem", fontWeight: 600, color: "var(--foreground)",
+          }}>
+            <span>📊 Diagram</span>
+            <button
+              onClick={() => setMermaidCode(null)}
+              style={{
+                background: "transparent", border: "none", color: "var(--muted-foreground)",
+                cursor: "pointer", fontSize: "0.85rem", padding: "0.2rem",
+                borderRadius: "0.25rem", lineHeight: 1,
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.color = "var(--foreground)"}
+              onMouseLeave={(e) => e.currentTarget.style.color = "var(--muted-foreground)"}
+            >
+              ✕
+            </button>
+          </div>
+          <div style={{ flex: 1, overflow: "auto", padding: "1rem" }}>
+            <MermaidDiagram code={mermaidCode} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
