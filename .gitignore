@@ -7,7 +7,6 @@ venv/
 .idea/
 output/
 sessions/
-routines/
 *.egg-info/
 dist/
 build/
