@@ -25,19 +25,19 @@
 ```
 
 - Backend: FastAPI on `:8000` (`api_server.py`)
-- Frontend: Next.js on `:3000` (`frontend/`)
+- Frontend: Next.js 16 on `:3000` (`frontend/`), uses Bun as package manager
 - SearXNG: Docker container on `:4000`
 
 ## TypeScript
 
 ```bash
-cd frontend && npx tsc --noEmit
+cd frontend && bunx tsc --noEmit
 ```
 
 ## Testing
 
 ```bash
-cd frontend && npx playwright test
+cd frontend && bunx playwright test
 ```
 
 ## Conventions

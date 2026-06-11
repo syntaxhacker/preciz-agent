@@ -129,8 +129,11 @@ def _stream_agent_round(messages, model, max_tokens):
     chunks = []
     is_tool = None
     last_yielded = 0
+    has_tool_chars = False
     for chunk in _call_llm_stream(messages, model, max_tokens):
         chunks.append(chunk)
+        if not has_tool_chars and "<" in chunk:
+            has_tool_chars = True
         if is_tool is None:
             acc = "".join(chunks)
             stripped = acc.lstrip()
@@ -143,11 +146,17 @@ def _stream_agent_round(messages, model, max_tokens):
                 is_tool = False
         if not is_tool:
             acc = "".join(chunks)
-            clean = _strip_tool_tags(acc)
+            # Only run expensive regex stripping if the text ever contained '<'
+            if has_tool_chars:
+                clean = _strip_tool_tags(acc)
+            else:
+                clean = acc.strip()
             safe_end = max(len(clean), last_yielded)
             if safe_end > last_yielded:
                 yield StreamChunk(clean[last_yielded:safe_end])
                 last_yielded = safe_end
+        # Yield GIL so the main event loop can process HTTP requests
+        time.sleep(0)
     return ("".join(chunks), chunks)
 
 
@@ -196,7 +205,7 @@ class FinalResponse:
     text: str
 
 
-def execute_tool(tool_name: str, tool_input: str) -> str:
+def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) -> str:
     from fetcher.reddit_client import (
         fetch_posts_with_comments, search_posts, search_all_reddit,
         fetch_multi_subreddit, fetch_posts_by_urls,
@@ -238,7 +247,7 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
         sub = parts[0].strip()
         tf = parts[1].strip() if len(parts) > 1 else "7d"
         listing = parts[2].strip() if len(parts) > 2 else "top"
-        posts = fetch_posts_with_comments(sub, tf, post_limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, listing=listing)
+        posts = fetch_posts_with_comments(sub, tf, post_limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, listing=listing, user_id=user_id)
         return _format_tool_results(posts, "reddit")
 
     elif tool_name == "reddit_search":
@@ -246,9 +255,9 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
         sub = parts[0].strip()
         query = parts[1].strip() if len(parts) > 1 else ""
         if not sub:
-            posts = search_all_reddit(query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT)
+            posts = search_all_reddit(query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
         else:
-            posts = search_posts(sub, query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT)
+            posts = search_posts(sub, query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
         return _format_tool_results(posts, "reddit")
 
     elif tool_name == "multi_reddit":
@@ -256,12 +265,12 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
         subs = parts[0].strip()
         tf = parts[1].strip() if len(parts) > 1 else "7d"
         listing = parts[2].strip() if len(parts) > 2 else "top"
-        posts = fetch_multi_subreddit(subs, tf, post_limit=FETCH_MULTI_POST_LIMIT, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing)
+        posts = fetch_multi_subreddit(subs, tf, post_limit=FETCH_MULTI_POST_LIMIT, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing, user_id=user_id)
         return _format_tool_results(posts, "reddit")
 
     elif tool_name == "reddit_urls":
         urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
-        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT)
+        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
         return _format_tool_results(posts, "reddit")
 
     elif tool_name == "fetch_article":
@@ -294,7 +303,7 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
 
     elif tool_name == "generate_report":
         params = json.loads(tool_input)
-        return _execute_generate_report(params)
+        return _execute_generate_report(params, user_id=user_id)
 
     elif tool_name == "fact_check":
         return _execute_fact_check(tool_input)
@@ -302,8 +311,245 @@ def execute_tool(tool_name: str, tool_input: str) -> str:
     elif tool_name == "bash":
         return _execute_bash(tool_input)
 
+    elif tool_name == "indmoney_portfolio":
+        from fetcher.indmoney_client import format_portfolio, is_enabled
+        if not is_enabled(user_id):
+            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
+        return format_portfolio(user_id=user_id)
+
+    elif tool_name == "indmoney_price":
+        from fetcher.indmoney_client import format_price, is_enabled
+        if not is_enabled(user_id):
+            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
+        return format_price(tool_input.strip().upper(), user_id=user_id)
+
+    elif tool_name == "indmoney_quote":
+        from fetcher.indmoney_client import format_quote, is_enabled
+        if not is_enabled(user_id):
+            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
+        return format_quote(tool_input.strip().upper(), user_id=user_id)
+
+    elif tool_name == "indmoney_holdings":
+        from fetcher.indmoney_client import format_holdings, is_enabled
+        if not is_enabled(user_id):
+            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
+        return format_holdings(user_id=user_id)
+
+    elif tool_name == "upstox_price":
+        return _execute_upstox_price(tool_input.strip().upper())
+
+    elif tool_name == "upstox_quote":
+        return _execute_upstox_quote(tool_input.strip().upper())
+
+    elif tool_name == "upstox_funds":
+        return _execute_upstox_funds()
+
+    elif tool_name == "upstox_positions":
+        return _execute_upstox_positions()
+
+    elif tool_name == "upstox_intraday":
+        parts = tool_input.split(":", 1)
+        symbol = parts[0].strip().upper()
+        interval = parts[1].strip() if len(parts) > 1 else "5"
+        return _execute_upstox_intraday(symbol, interval)
+
+    elif tool_name == "upstox_option_chain":
+        parts = tool_input.split(":", 1)
+        symbol = parts[0].strip().upper()
+        expiry = parts[1].strip() if len(parts) > 1 else ""
+        return _execute_upstox_option_chain(symbol, expiry)
+
+    elif tool_name == "upstox_historical":
+        parts = tool_input.split(":", 1)
+        symbol = parts[0].strip().upper()
+        interval = parts[1].strip() if len(parts) > 1 else "day"
+        return _execute_upstox_historical(symbol, interval)
+
     else:
         return f"Unknown tool: {tool_name}"
+
+
+def _get_upstox_client():
+    import os
+    enabled = os.getenv("UPSTOX_ENABLED", "false").lower() == "true"
+    api_key = os.getenv("UPSTOX_API_KEY", "")
+    api_secret = os.getenv("UPSTOX_API_SECRET", "")
+    if not enabled or not api_key or not api_secret:
+        return None
+    try:
+        from upstox_client import UpstoxClient
+        client = UpstoxClient(api_key=api_key, api_secret=api_secret, quiet=True)
+        client.load_token()
+        if not client.authenticated:
+            return None
+        return client
+    except Exception:
+        return None
+
+
+def _execute_upstox_price(symbol: str) -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured. Ask the user to set UPSTOX_API_KEY, UPSTOX_API_SECRET, and UPSTOX_ENABLED=true in .env, then authenticate."
+    try:
+        price = client.get_price(symbol)
+        if price is None:
+            return f"{symbol}: price unavailable"
+        return f"{symbol} LTP: \u20b9{price:.2f}"
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_quote(symbol: str) -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        q = client.get_quote(symbol)
+        if q is None:
+            return f"{symbol}: quote unavailable"
+        lines = [f"── {symbol} Quote ──"]
+        for k in ("symbol", "price", "open", "high", "low", "volume", "timestamp"):
+            v = q.get(k)
+            if v is not None:
+                label = "LTP" if k == "price" else k.capitalize()
+                lines.append(f"{label}: {v}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_funds() -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        data = client.get_funds()
+        if data is None:
+            return "Funds data unavailable"
+        lines = ["── Upstox Funds & Margin ──"]
+        if isinstance(data, dict):
+            for section, vals in data.items():
+                lines.append(f"  {section}:")
+                if isinstance(vals, dict):
+                    for k, v in vals.items():
+                        lines.append(f"    {k}: {v}")
+                else:
+                    lines.append(f"    {vals}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_positions() -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        positions = client.get_positions()
+        if not positions:
+            return "No open positions."
+        lines = ["── Upstox Positions ──"]
+        for p in positions:
+            sym = p.get("trading_symbol", p.get("symbol", "?"))
+            qty = p.get("quantity", p.get("net_qty", 0))
+            pl = p.get("unrealised_pl", p.get("pnl", 0))
+            lines.append(f"{sym} x{qty} P&L: \u20b9{pl}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_intraday(symbol: str, interval: str = "5") -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        df = client.fetch_intraday(symbol, interval=interval)
+        if df is None or df.empty:
+            return f"{symbol}: no intraday data available"
+        lines = [f"── {symbol} Intraday ({interval}min) ──"]
+        lines.append(f"{'Time':<20} {'Open':>10} {'High':>10} {'Low':>10} {'Close':>10} {'Vol':>10}")
+        for idx, row in df.tail(20).iterrows():
+            t = idx.strftime("%H:%M") if hasattr(idx, "strftime") else str(idx)
+            lines.append(f"{t:<20} {row['open']:>10.2f} {row['high']:>10.2f} {row['low']:>10.2f} {row['close']:>10.2f} {row['volume']:>10.0f}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_option_chain(symbol: str, expiry: str = "") -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        import requests as _req
+        key = client.get_instrument_key(symbol)
+        if not key:
+            return f"{symbol}: instrument not found"
+        headers = client._auth.get_headers()
+        if not expiry:
+            resp = _req.get(f"https://api.upstox.com/v2/option/contract?instrument_key={key}", headers=headers, timeout=15)
+            if resp.status_code == 200:
+                contracts = resp.json().get("data", [])
+                expiries = sorted(set(c.get("expiry") for c in contracts if c.get("expiry")))
+                if expiries:
+                    expiry = expiries[0]
+        if not expiry:
+            return f"{symbol}: no option contracts found"
+        resp = _req.get(
+            f"https://api.upstox.com/v2/option/chain?instrument_key={key}&expiry_date={expiry}",
+            headers=headers, timeout=15,
+        )
+        if resp.status_code != 200:
+            return f"{symbol}: option chain unavailable"
+        data = resp.json().get("data", [])
+        if not data:
+            return f"{symbol}: no option chain data for {expiry}"
+        lines = [f"── {symbol} Option Chain ({expiry}) ──"]
+        lines.append(f"{'Strike':>7} | {'CE LTP':>8} | {'CE OI':>10} | {'CE Vol':>8} | {'CE IV':>6} | {'PE LTP':>8} | {'PE OI':>10} | {'PE Vol':>8} | {'PE IV':>6}")
+        lines.append("-" * 95)
+        for item in data:
+            strike = item.get("strike_price", 0)
+            spot = item.get("underlying_spot_price", 0)
+            ce = item.get("call_options", {})
+            pe = item.get("put_options", {})
+            ce_md = ce.get("market_data", {})
+            pe_md = pe.get("market_data", {})
+            ce_g = ce.get("option_greeks", {})
+            pe_g = pe.get("option_greeks", {})
+            ce_ltp = ce_md.get("ltp", 0) or 0
+            pe_ltp = pe_md.get("ltp", 0) or 0
+            if ce_ltp or pe_ltp or (ce_md.get("oi", 0) or 0) > 0 or (pe_md.get("oi", 0) or 0) > 0:
+                lines.append(
+                    f"{strike:>7.0f} | {ce_ltp:>8.1f} | {ce_md.get('oi',0):>10.0f} | {ce_md.get('volume',0):>8.0f} | {ce_g.get('iv',0):>5.1f}% | "
+                    f"{pe_ltp:>8.1f} | {pe_md.get('oi',0):>10.0f} | {pe_md.get('volume',0):>8.0f} | {pe_g.get('iv',0):>5.1f}%"
+                )
+        lines.append(f"\nSpot: \u20b9{spot} | PCR: {data[0].get('pcr', 'N/A')}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
+
+
+def _execute_upstox_historical(symbol: str, interval: str = "day") -> str:
+    client = _get_upstox_client()
+    if client is None:
+        return "Upstox is not configured."
+    try:
+        from datetime import datetime
+        from_date = datetime.now().replace(day=1).strftime("%Y-%m-%d")
+        to_date = datetime.now().strftime("%Y-%m-%d")
+        df = client.fetch_historical(symbol, interval=interval, from_date=from_date, to_date=to_date)
+        if df is None or df.empty:
+            return f"{symbol}: no historical data for {interval}"
+        lines = [f"── {symbol} Historical ({interval}) ──"]
+        lines.append(f"{'Date':<15} {'Open':>10} {'High':>10} {'Low':>10} {'Close':>10} {'Volume':>10}")
+        for idx, row in df.iterrows():
+            d = idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)
+            lines.append(f"{d:<15} {row['open']:>10.2f} {row['high']:>10.2f} {row['low']:>10.2f} {row['close']:>10.2f} {row['volume']:>10.0f}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Upstox API error: {e}"
 
 
 def _execute_bash(command: str) -> str:
@@ -404,7 +650,7 @@ def _format_tool_results(results, kind):
     return text[:FORMAT_TOTAL_CAP] + ("\n...(truncated)" if len(text) > FORMAT_TOTAL_CAP else "")
 
 
-def _execute_generate_report(params):
+def _execute_generate_report(params, user_id=None):
     from fetcher.reddit_client import (
         fetch_posts_with_comments, search_posts,
         fetch_multi_subreddit, fetch_posts_by_urls,
@@ -420,15 +666,15 @@ def _execute_generate_report(params):
     listing = params.get("listing", "top")
 
     if mode == "top":
-        posts = fetch_posts_with_comments(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_COMMENT_LIMIT, listing=listing)
+        posts = fetch_posts_with_comments(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_COMMENT_LIMIT, listing=listing, user_id=user_id)
     elif mode == "search":
-        posts = search_posts(subreddit, query or "", time_filter, limit=limit, comment_limit=FETCH_COMMENT_LIMIT)
+        posts = search_posts(subreddit, query or "", time_filter, limit=limit, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
     elif mode == "webnews":
         posts = search_news(query or subreddit, limit=limit)
     elif mode == "urls":
-        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT)
+        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
     elif mode == "multi":
-        posts = fetch_multi_subreddit(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing)
+        posts = fetch_multi_subreddit(subreddit, time_filter, post_limit=limit, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing, user_id=user_id)
     else:
         return f"Unknown report mode: {mode}"
 
@@ -605,7 +851,7 @@ def _detect_malformed_tool(reply):
     return None
 
 
-def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
+def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
     from datetime import datetime
     from .prompts import AGENT_SYSTEM
 
@@ -640,6 +886,9 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
         except Exception as e:
             yield FinalResponse(f"❌ **LLM error**: {e}")
             return
+
+        # Yield GIL so main event loop can process HTTP requests
+        time.sleep(0)
 
         tool_calls = _parse_tool_calls(reply)
         if not tool_calls:
@@ -692,7 +941,7 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
 
         results = {}
         with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
-            futures = {pool.submit(execute_tool, n, i): (n, i) for n, i in new_calls}
+            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in new_calls}
             for future in as_completed(futures):
                 name, inp = futures[future]
                 try:
@@ -710,6 +959,9 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
                 "content": f"## Tool Result ({name})\n{result_text}\n\nContinue your response."
             })
 
+        # Yield GIL after tool execution so main event loop can process HTTP requests
+        time.sleep(0)
+
     try:
         reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
     except Exception as e:
@@ -719,7 +971,7 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
     if tool_calls:
         results = {}
         with ThreadPoolExecutor(max_workers=min(len(tool_calls), 5)) as pool:
-            futures = {pool.submit(execute_tool, n, i): (n, i) for n, i in tool_calls}
+            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in tool_calls}
             for future in as_completed(futures):
                 name, inp = futures[future]
                 try:
@@ -727,7 +979,6 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS):
                 except Exception as e:
                     result_text = f"Tool error: {e}"
                 results[(name, inp)] = result_text
-                yield ToolEvent(name, inp, result_text)
 
         for name, inp in tool_calls:
             result_text = results[(name, inp)]

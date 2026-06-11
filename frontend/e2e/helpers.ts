@@ -129,3 +129,27 @@ export function collectPageErrors(page: Page): string[] {
 
 export const test = base;
 export { expect };
+
+// ── Session Persistence Helpers ───────────────────────────────────────────
+
+export async function createSessionWithMessages(request: any, messages: any[]) {
+  const session = makeTestSession();
+  session.messages = messages;
+  const res = await request.post(`${API_URL}/api/sessions/save`, {
+    data: session,
+  });
+  expect(res.status()).toBe(200);
+  return session;
+}
+
+export async function selectSession(page: Page, title: string) {
+  const sessionBtn = page.locator("button", { hasText: title });
+  await expect(sessionBtn).toBeVisible({ timeout: 10000 });
+  await sessionBtn.click();
+  await page.waitForTimeout(500);
+}
+
+export async function deleteSessionViaAPI(request: any, id: string) {
+  const res = await request.delete(`${API_URL}/api/sessions/${id}`);
+  expect(res.status()).toBe(200);
+}

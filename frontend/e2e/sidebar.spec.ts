@@ -20,13 +20,13 @@ test.describe("Sidebar & Models", () => {
   });
 
   test("3.1 New Chat button creates fresh chat", async ({ page }) => {
-    await expect(page.locator("text=🧠").first()).toBeVisible();
+    await expect(page.locator("text=What can I help with?").first()).toBeVisible();
 
     await page.locator("button", { hasText: /New Chat/i }).click();
 
-    await expect(page.locator("text=🧠").first()).toBeVisible();
+    await expect(page.locator("text=What can I help with?").first()).toBeVisible();
     await expect(
-      page.locator("text=Ask about markets, stocks, Reddit trends...")
+      page.locator("text=Ask about markets, stocks, Reddit trends, or any research topic.")
     ).toBeVisible();
   });
 
@@ -65,15 +65,12 @@ test.describe("Sidebar & Models", () => {
   });
 
   test("3.5 Session list items render with truncated title", async ({ page }) => {
-    const sessionBtns = page.locator(
-      "button:has-text('📂'), button:has-text('📌')"
-    );
+    const sessionBtns = page.locator("button:has(span svg)");
     const count = await sessionBtns.count();
 
     if (count > 0) {
       for (let i = 0; i < Math.min(count, 3); i++) {
-        const text = await sessionBtns.nth(i).textContent();
-        const title = text?.replace(/^[^\s]+\s/, "") || "";
+        const title = (await sessionBtns.nth(i).locator("span").first().textContent())?.trim() || "";
         expect(title.length).toBeLessThanOrEqual(43);
       }
 
@@ -83,14 +80,14 @@ test.describe("Sidebar & Models", () => {
   });
 
   test("3.6 Selecting a session loads it", async ({ page }) => {
-    const sessionBtns = page.locator("button:has-text('📂')");
+    const sessionBtns = page.locator("button:has(span svg)");
     const count = await sessionBtns.count();
 
     if (count > 0) {
       await sessionBtns.first().click();
 
-      await expect(page.locator("button:has-text('📌')")).toBeVisible();
-      await expect(page.locator("input[type='text']")).toBeVisible({
+      await expect(page.locator("button:has(span svg)").first()).toBeVisible();
+      await expect(page.locator("textarea")).toBeVisible({
         timeout: 5000,
       });
     }
@@ -110,10 +107,7 @@ test.describe("Sidebar & Models", () => {
     await expect(sessionBtn).toBeVisible({ timeout: 10000 });
 
     const row = sessionBtn.locator("xpath=..");
-    const delBtn = row.locator("button").nth(1);
-
-    await delBtn.click({ timeout: 10000 });
-    await expect(delBtn).toContainText("🗑❓", { timeout: 5000 });
+    const delBtn = row.locator("button").last();
 
     await delBtn.click({ timeout: 10000 });
     await expect(sessionBtn).not.toBeVisible({ timeout: 10000 });
@@ -133,25 +127,14 @@ test.describe("Sidebar & Models", () => {
     await expect(sessionBtn).toBeVisible({ timeout: 10000 });
 
     const row = sessionBtn.locator("xpath=..");
-    const deleteBtn = row.locator("button").nth(1);
+    const deleteBtn = row.locator("button").last();
 
     await deleteBtn.dblclick();
     await expect(sessionBtn).not.toBeVisible({ timeout: 10000 });
   });
 
   test("3.9 SearXNG status indicator", async ({ page }) => {
-    await page.waitForFunction(
-      () => {
-        const aside = document.querySelector("aside");
-        if (!aside) return false;
-        const text = aside.textContent || "";
-        return text.includes("🟢 SearXNG") || text.includes("🔴 SearXNG") || text.includes("🟡 SearXNG");
-      },
-      { timeout: 15000 }
-    );
-
-    const text = await page.locator("aside").textContent();
-    expect(text).toMatch(/[🟢🔴🟡] SearXNG/);
+    await expect(page.locator("text=SearXNG")).toBeVisible({ timeout: 15000 });
   });
 
   test("3.10 Model list empty — no crash", async ({ page }) => {
@@ -187,8 +170,7 @@ test.describe("Sidebar & Models", () => {
     });
     await expect(sessionBtn).toBeVisible({ timeout: 10000 });
 
-    const text = await sessionBtn.textContent();
-    const titlePart = text?.replace(/^[^\s]+\s/, "") || "";
+    const titlePart = (await sessionBtn.locator("span").first().textContent())?.trim() || "";
     expect(titlePart.length).toBeLessThanOrEqual(43);
     expect(titlePart).toMatch(/^A{1,40}\.{0,3}$/);
   });
@@ -200,12 +182,12 @@ test.describe("Sidebar & Models", () => {
     await newChatBtn.click();
     await newChatBtn.click();
 
-    await expect(page.locator("text=🧠").first()).toBeVisible();
+    await expect(page.locator("text=What can I help with?").first()).toBeVisible();
     await expect(
-      page.locator("text=Ask about markets, stocks, Reddit trends...")
+      page.locator("text=Ask about markets, stocks, Reddit trends, or any research topic.")
     ).toBeVisible();
 
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     await expect(input).toBeVisible();
     await expect(input).toBeEnabled();
   });

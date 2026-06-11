@@ -8,6 +8,7 @@ interface SSEEvent {
   delta?: string;
   toolCallId?: string;
   toolName?: string;
+  input?: string;
   args?: string;
   result?: string;
   isError?: boolean;

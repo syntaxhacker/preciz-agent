@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useMemo, Suspense, lazy } from "react";
 import { HashRouter, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "@/components/Sidebar";
 import ChatContainer from "@/components/ChatContainer";
-import RoutinesManager from "@/components/RoutinesManager";
-import MermaidDiagram from "@/components/MermaidDiagram";
-import { listenApiStatus } from "@/lib/api";
+import { getUserId } from "@/lib/api";
+
+const RoutinesManager = lazy(() => import("@/components/RoutinesManager"));
+const Settings = lazy(() => import("@/components/Settings"));
+const MermaidDiagram = lazy(() => import("@/components/MermaidDiagram"));
 
 function AppInner() {
   const navigate = useNavigate();
@@ -23,13 +25,12 @@ function AppInner() {
     return "openrouter/owl-alpha";
   });
   const [mermaidCode, setMermaidCode] = useState<string | null>(null);
-
   const handleModelChange = (m: string) => {
     setModel(m);
     localStorage.setItem("preciz-model", m);
   };
 
-  const tab = location.pathname === "/routines" ? "routines" as const : "chat" as const;
+  const tab = location.pathname === "/routines" ? "routines" as const : location.pathname === "/settings" ? "settings" as const : "chat" as const;
   const sessionId = searchParams.get("s");
   const pendingRoutinePrompt = searchParams.get("r");
 
@@ -51,35 +52,43 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const baseSearch = window.location.search;
+      if (baseSearch) {
+        const hash = window.location.hash || "#/";
+        const hashPath = hash.startsWith("#") ? hash.slice(1) : hash;
+        const hasQuery = hashPath.includes("?");
+        const newHash = hashPath + (hasQuery ? "&" : "?") + baseSearch.slice(1);
+        navigate(newHash, { replace: true });
+      }
+    }
+  }, [navigate]);
+
+  useEffect(() => {
     checkApi();
-    const t = window.setInterval(checkApi, 15000);
-    const unsub = listenApiStatus(setApiOk);
-    return () => { window.clearInterval(t); unsub(); };
   }, [checkApi]);
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     navigate("/chat");
     setChatKey(k => k + 1);
-  };
+  }, [navigate]);
 
-  const handleSelectSession = (id: string) => {
+  const handleSelectSession = useCallback((id: string) => {
     navigate(`/chat?s=${id}`);
-  };
+  }, [navigate]);
 
-  const handleRunRoutine = (prompt: string) => {
+  const handleRunRoutine = useCallback((prompt: string) => {
     navigate(`/chat?r=${encodeURIComponent(prompt)}`);
     setChatKey(k => k + 1);
-  };
+  }, [navigate]);
 
-  const handlePromptConsumed = () => {
+  const handlePromptConsumed = useCallback(() => {
     navigate("/chat", { replace: true });
-  };
+  }, [navigate]);
 
-  const handleSessionReady = (id: string) => {
-    const hash = window.location.hash || "#/chat";
-    const base = hash.split("?")[0];
-    window.history.replaceState(null, "", `${base}?s=${id}`);
-  };
+  const handleSessionReady = useCallback((id: string) => {
+    navigate(`/chat?s=${id}`, { replace: true });
+  }, [navigate]);
 
   return (
     <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
@@ -140,6 +149,13 @@ function AppInner() {
             </svg>
             Routines
           </TabButton>
+          <TabButton active={tab === "settings"} to="/settings">
+            <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Settings
+          </TabButton>
           <div style={{ flex: 1 }} />
           <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginRight: "0.5rem" }}>
             <HealthDot ok={apiOk} label="API" />
@@ -161,11 +177,17 @@ function AppInner() {
               onShowMermaid={setMermaidCode}
             />
           ) : (
-            <RoutinesManager
-              onRunRoutine={handleRunRoutine}
-              apiOk={apiOk}
-              onCheckApi={checkApi}
-            />
+            <Suspense fallback={<div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted-foreground)", fontSize: "0.85rem" }}>Loading...</div>}>
+              {tab === "routines" ? (
+                <RoutinesManager
+                  onRunRoutine={handleRunRoutine}
+                  apiOk={apiOk}
+                  onCheckApi={checkApi}
+                />
+              ) : (
+                <Settings />
+              )}
+            </Suspense>
           )}
         </div>
       </main>
@@ -195,7 +217,9 @@ function AppInner() {
             </button>
           </div>
           <div style={{ flex: 1, overflow: "auto", padding: "1rem" }}>
-            <MermaidDiagram code={mermaidCode} />
+            <Suspense fallback={<div style={{ color: "var(--muted-foreground)", fontSize: "0.85rem" }}>Loading diagram...</div>}>
+              <MermaidDiagram code={mermaidCode} />
+            </Suspense>
           </div>
         </div>
       )}
@@ -221,7 +245,7 @@ function HealthDot({ ok, label }: { ok: boolean | null; label: string }) {
 function TabButton({ active, to, children }: { active: boolean; to: string; children: React.ReactNode }) {
   return (
     <Link
-      to={to}
+      to={`${to}${window.location.search}`}
       style={{
         padding: "0.6rem 1rem",
         border: "none",
@@ -244,19 +268,7 @@ function TabButton({ active, to, children }: { active: boolean; to: string; chil
   );
 }
 
-function migrateSearchParams() {
-  if (typeof window === "undefined") return;
-  const baseSearch = window.location.search;
-  if (!baseSearch) return;
-  const hash = window.location.hash || "#/";
-  const hashPath = hash.startsWith("#") ? hash.slice(1) : hash;
-  const hasQuery = hashPath.includes("?");
-  const newHash = "#" + hashPath + (hasQuery ? "&" : "?") + baseSearch.slice(1);
-  window.history.replaceState(null, "", newHash);
-}
-
 export default function App() {
-  migrateSearchParams();
   return (
     <HashRouter>
       <AppInner />

@@ -29,8 +29,6 @@ export default function RunsView({ onSelectSession }: Props) {
 
   useEffect(() => {
     fetchRoutines().then(setRoutines).catch(() => {});
-    const t = setInterval(() => fetchRoutines().then(setRoutines).catch(() => {}), 15000);
-    return () => clearInterval(t);
   }, []);
 
   const flat = routines.flatMap(r =>

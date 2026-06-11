@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef, useEffect } from "react";
 import { renderMermaidSVG } from "beautiful-mermaid";
 
 interface Props {
@@ -54,8 +54,19 @@ export default function MermaidDiagram({ code }: Props) {
     );
   }
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastSvg = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (containerRef.current && svg && svg !== lastSvg.current) {
+      containerRef.current.innerHTML = svg;
+      lastSvg.current = svg;
+    }
+  }, [svg]);
+
   return (
     <div
+      ref={containerRef}
       style={{
         background: "var(--card)",
         border: "1px solid var(--border)",
@@ -63,7 +74,6 @@ export default function MermaidDiagram({ code }: Props) {
         padding: "0.5rem",
         overflow: "auto",
       }}
-      dangerouslySetInnerHTML={{ __html: svg || "" }}
     />
   );
 }

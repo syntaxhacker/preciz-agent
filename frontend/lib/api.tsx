@@ -23,8 +23,8 @@ async function apiVoid(url: string, init?: RequestInit): Promise<void> {
   if (!r.ok) { dispatchApi(false); throw new Error(`API error: ${r.status}`); }
 }
 
-export async function fetchModels(): Promise<{ models: ModelInfo[]; last_model: string }> {
-  return apiFetch(`${API}/models`);
+export async function fetchModels(force = false): Promise<{ models: ModelInfo[]; last_model: string }> {
+  return apiFetch(`${API}/models${force ? "?force=true" : ""}`);
 }
 
 export async function fetchSessions(): Promise<SessionSummary[]> {
@@ -104,4 +104,86 @@ export async function healthCheck(): Promise<{ status: string; searxng: boolean 
   if (!r.ok) { dispatchApi(false); return { status: "error", searxng: false }; }
   dispatchApi(true);
   return r.json();
+}
+
+export async function getRedditStatus(userId: string): Promise<{ connected: boolean }> {
+  return apiFetch(`${API}/auth/reddit/status?user_id=${encodeURIComponent(userId)}`);
+}
+
+export async function saveRedditCredentials(userId: string, clientId: string, clientSecret: string): Promise<void> {
+  await apiVoid(`${API}/auth/reddit/credentials`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, client_id: clientId, client_secret: clientSecret }),
+  });
+}
+
+export async function disconnectReddit(userId: string): Promise<void> {
+  await apiVoid(`${API}/auth/reddit/disconnect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+export function getUserId(): string {
+  if (typeof window === "undefined") return "";
+  let uid = localStorage.getItem("preciz-user-id");
+  if (!uid) {
+    uid = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem("preciz-user-id", uid);
+  }
+  return uid;
+}
+
+export async function getIndmoneyStatus(userId?: string): Promise<{ connected: boolean; valid?: boolean; message?: string }> {
+  const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : "";
+  return apiFetch(`${API}/indmoney/status${qs}`);
+}
+
+export async function saveIndmoneyToken(userId: string, accessToken: string): Promise<void> {
+  await apiVoid(`${API}/indmoney/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, access_token: accessToken }),
+  });
+}
+
+export async function disconnectIndmoney(userId: string): Promise<void> {
+  await apiVoid(`${API}/indmoney/disconnect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+// ── Upstox ──────────────────────────────────────────────────────────────
+
+export async function getUpstoxStatus(): Promise<{ connected: boolean }> {
+  return apiFetch(`${API}/upstox/auth/status`);
+}
+
+export async function getUpstoxPrice(symbol: string): Promise<{ symbol: string; price: number | null }> {
+  return apiFetch(`${API}/upstox/price/${encodeURIComponent(symbol)}`);
+}
+
+export async function getUpstoxQuote(symbol: string): Promise<{ symbol: string; quote: Record<string, any> | null }> {
+  return apiFetch(`${API}/upstox/quote/${encodeURIComponent(symbol)}`);
+}
+
+export async function getUpstoxFunds(): Promise<Record<string, any>> {
+  return apiFetch(`${API}/upstox/funds`);
+}
+
+export async function getUpstoxPositions(): Promise<{ data: any[] }> {
+  return apiFetch(`${API}/upstox/positions`);
+}
+
+export async function getUpstoxIntraday(symbol: string, interval: string = "1"): Promise<{ symbol: string; interval: string; data: any[] }> {
+  return apiFetch(`${API}/upstox/intraday/${encodeURIComponent(symbol)}?interval=${interval}`);
+}
+
+export async function getUpstoxOptionChain(symbol: string, expiryDate?: string): Promise<{ symbol: string; expiry: string; data: any[] }> {
+  const qs = expiryDate ? `?expiry_date=${encodeURIComponent(expiryDate)}` : "";
+  return apiFetch(`${API}/upstox/option-chain/${encodeURIComponent(symbol)}${qs}`);
 }

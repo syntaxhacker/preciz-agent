@@ -7,7 +7,7 @@ import {
   mockChatAPI,
 } from "./helpers";
 
-const SEND_BUTTON = () => ({ name: "➤" });
+const SEND_BUTTON = () => ({ name: "Send" });
 
 test.describe("Basic Chat", () => {
   test.beforeEach(async ({ page }) => {
@@ -19,9 +19,9 @@ test.describe("Basic Chat", () => {
   test("1.1 Empty state renders placeholder", async ({ page }) => {
     const errors = collectConsoleErrors(page);
 
-    await expect(page.getByText("🧠", { exact: true })).toBeVisible();
+    await expect(page.getByText("What can I help with?", { exact: true })).toBeVisible();
     await expect(
-      page.getByText("Ask about markets, stocks, Reddit trends..."),
+      page.getByText("Ask about markets, stocks, Reddit trends, or any research topic."),
     ).toBeVisible();
     await expect(
       page.locator('[class*="markdown-content"]'),
@@ -36,13 +36,13 @@ test.describe("Basic Chat", () => {
     const message = page.locator(".markdown-content").first();
     await expect(message).toContainText("hi", { timeout: 15000 });
 
-    const userContainer = page.locator('div[style*="flex-end"]');
+    const userContainer = page.locator('div[style*="flex-end"]').first();
     await expect(userContainer).toBeVisible();
   });
 
   test("1.3 Send button disabled when input is empty", async ({ page }) => {
     const sendButton = page.getByRole("button", SEND_BUTTON());
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await expect(sendButton).toBeDisabled();
 
@@ -54,7 +54,7 @@ test.describe("Basic Chat", () => {
   });
 
   test("1.4 Send button enabled when input has text", async ({ page }) => {
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     const sendButton = page.getByRole("button", SEND_BUTTON());
 
     await input.fill("test");
@@ -65,7 +65,7 @@ test.describe("Basic Chat", () => {
     page,
   }) => {
     test.setTimeout(60000);
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await sendMessage(page, "hello");
 
@@ -76,7 +76,7 @@ test.describe("Basic Chat", () => {
 
   test("1.6 Loading indicator appears while waiting", async ({ page }) => {
     test.setTimeout(60000);
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     const sendButton = page.getByRole("button", SEND_BUTTON());
 
     await sendMessage(page, "hello");
@@ -89,7 +89,7 @@ test.describe("Basic Chat", () => {
     page,
   }) => {
     test.setTimeout(60000);
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await sendMessage(page, "hello");
 
@@ -104,7 +104,7 @@ test.describe("Basic Chat", () => {
 
     await sendMessage(page, "hello");
 
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     await expect(input).toBeEnabled({ timeout: 45000 });
 
     const assistantContainer = page
@@ -116,13 +116,13 @@ test.describe("Basic Chat", () => {
   test("1.9 Shift+Enter does NOT send (message stays in input)", async ({
     page,
   }) => {
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await input.fill("shift test");
     await page.keyboard.press("Shift+Enter");
     await page.waitForTimeout(500);
 
-    await expect(input).toHaveValue("shift test");
+    await expect(input).toHaveValue("shift test\n");
     await expect(
       page.locator('[class*="markdown-content"]'),
     ).toHaveCount(0);
@@ -130,7 +130,7 @@ test.describe("Basic Chat", () => {
 
   test("1.10 Double-rapid Enter sends only one message", async ({ page }) => {
     test.setTimeout(60000);
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await input.pressSequentially("double enter test", { delay: 5 });
     await page.keyboard.press("Enter");
@@ -165,12 +165,12 @@ test.describe("Basic Chat", () => {
     const message = page.locator(".markdown-content").first();
     await expect(message).toContainText("END", { timeout: 15000 });
 
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     await expect(input).toBeEnabled({ timeout: 90000 });
   });
 
   test("1.13 Whitespace-only input does NOT send", async ({ page }) => {
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await input.fill("   ");
     await input.press("Enter");
@@ -183,7 +183,7 @@ test.describe("Basic Chat", () => {
   });
 
   test("1.14 Mutation test: whitespace guard", async ({ page }) => {
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
 
     await input.fill("   ");
     await input.press("Enter");

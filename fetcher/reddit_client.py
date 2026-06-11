@@ -8,7 +8,19 @@ load_dotenv()
 
 _reddit = None
 
-def get_reddit():
+def get_reddit(user_id=None):
+    if user_id:
+        try:
+            from utils import get_reddit_credentials
+            creds = get_reddit_credentials(user_id)
+            if creds and creds.get("client_id") and creds.get("client_secret"):
+                return praw.Reddit(
+                    client_id=creds["client_id"],
+                    client_secret=creds["client_secret"],
+                    user_agent="preciz/1.0",
+                )
+        except Exception:
+            pass
     global _reddit
     if _reddit is None:
         _reddit = praw.Reddit(
@@ -34,8 +46,8 @@ def _fetch_listing(subreddit, listing, praw_filter, limit):
     return getattr(subreddit, listing)(limit=limit)
 
 
-def fetch_top_posts(subreddit_name, time_filter, limit=10, listing="top"):
-    reddit = get_reddit()
+def fetch_top_posts(subreddit_name, time_filter, limit=10, listing="top", user_id=None):
+    reddit = get_reddit(user_id)
     subreddit = reddit.subreddit(subreddit_name)
     praw_filter = TIME_FILTERS.get(time_filter, "week")
     posts = []
@@ -54,8 +66,8 @@ def fetch_top_posts(subreddit_name, time_filter, limit=10, listing="top"):
         })
     return posts
 
-def fetch_top_comments(post_id, limit=10, reply_limit=5):
-    reddit = get_reddit()
+def fetch_top_comments(post_id, limit=10, reply_limit=5, user_id=None):
+    reddit = get_reddit(user_id)
     submission = reddit.submission(id=post_id)
     submission.comments.replace_more(limit=0)
     comments = []
@@ -79,10 +91,10 @@ def fetch_top_comments(post_id, limit=10, reply_limit=5):
         comments.append(comment_data)
     return comments
 
-def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10, progress_cb=None, listing="top"):
-    posts = fetch_top_posts(subreddit_name, time_filter, limit=post_limit, listing=listing)
+def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, comment_limit=10, progress_cb=None, listing="top", user_id=None):
+    posts = fetch_top_posts(subreddit_name, time_filter, limit=post_limit, listing=listing, user_id=user_id)
     with ThreadPoolExecutor(max_workers=5) as executor:
-        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit, user_id=user_id): p for p in posts}
         for future in as_completed(fut_to_post):
             post = fut_to_post[future]
             post["comments"] = future.result()
@@ -91,8 +103,8 @@ def fetch_posts_with_comments(subreddit_name, time_filter, post_limit=10, commen
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
-def search_all_reddit(query, time_filter, limit=10, comment_limit=5):
-    reddit = get_reddit()
+def search_all_reddit(query, time_filter, limit=10, comment_limit=5, user_id=None):
+    reddit = get_reddit(user_id)
     praw_filter = TIME_FILTERS.get(time_filter, "week")
     posts = []
     for submission in reddit.subreddit("all").search(query, time_filter=praw_filter, limit=limit):
@@ -109,15 +121,15 @@ def search_all_reddit(query, time_filter, limit=10, comment_limit=5):
             "subreddit_name": submission.subreddit.display_name,
         })
     with ThreadPoolExecutor(max_workers=5) as executor:
-        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit, user_id=user_id): p for p in posts}
         for future in as_completed(fut_to_post):
             fut_to_post[future]["comments"] = future.result()
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
 
-def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
-    reddit = get_reddit()
+def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5, user_id=None):
+    reddit = get_reddit(user_id)
     subreddit = reddit.subreddit(subreddit_name)
     praw_filter = TIME_FILTERS.get(time_filter, "week")
     posts = []
@@ -135,15 +147,15 @@ def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5):
             "subreddit_name": submission.subreddit.display_name,
         })
     with ThreadPoolExecutor(max_workers=5) as executor:
-        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit): p for p in posts}
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit, user_id=user_id): p for p in posts}
         for future in as_completed(fut_to_post):
             fut_to_post[future]["comments"] = future.result()
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
-def _fetch_single_post(url, comment_limit):
+def _fetch_single_post(url, comment_limit, user_id=None):
     import re
-    reddit = get_reddit()
+    reddit = get_reddit(user_id)
     url = url.strip()
     if not url:
         return None
@@ -181,10 +193,10 @@ def _fetch_single_post(url, comment_limit):
         return None
 
 
-def fetch_posts_by_urls(urls, comment_limit=10):
+def fetch_posts_by_urls(urls, comment_limit=10, user_id=None):
     posts = []
     with ThreadPoolExecutor(max_workers=min(len(urls), 10)) as executor:
-        fut_to_url = {executor.submit(_fetch_single_post, u, comment_limit): u for u in urls}
+        fut_to_url = {executor.submit(_fetch_single_post, u, comment_limit, user_id): u for u in urls}
         for future in as_completed(fut_to_url):
             post = future.result()
             if post:
@@ -193,12 +205,12 @@ def fetch_posts_by_urls(urls, comment_limit=10):
     return posts
 
 
-def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10, listing="top"):
+def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_limit=10, listing="top", user_id=None):
     names = [s.strip() for s in subreddits_str.split(",") if s.strip()]
     all_posts = []
     with ThreadPoolExecutor(max_workers=len(names)) as executor:
         fut_to_name = {
-            executor.submit(fetch_posts_with_comments, name, time_filter, post_limit, comment_limit, listing=listing): name
+            executor.submit(fetch_posts_with_comments, name, time_filter, post_limit, comment_limit, listing=listing, user_id=user_id): name
             for name in names
         }
         for future in as_completed(fut_to_name):

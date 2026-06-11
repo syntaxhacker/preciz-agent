@@ -1,11 +1,13 @@
 "use client";
 
+import React from "react";
+
 interface SparklesIconProps {
   size?: number;
   className?: string;
 }
 
-export default function SparklesIcon({ size = 13, className }: SparklesIconProps) {
+export default React.memo(function SparklesIcon({ size = 13, className }: SparklesIconProps) {
   return (
     <svg
       className={className}
@@ -31,4 +33,4 @@ export default function SparklesIcon({ size = 13, className }: SparklesIconProps
       />
     </svg>
   );
-}
+});

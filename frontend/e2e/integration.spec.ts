@@ -4,6 +4,10 @@ import {
   BASE_URL,
   makeTestSession,
   makeTestRoutine,
+  sendMessage,
+  mockChatAPI,
+  collectConsoleErrors,
+  deleteSessionViaAPI,
 } from "./helpers";
 import type { APIRequestContext } from "@playwright/test";
 
@@ -28,16 +32,6 @@ test.describe("Integration & API", () => {
     });
     expect(res.status()).toBe(200);
     return session;
-  }
-
-  async function deleteSessionViaAPI(
-    request: APIRequestContext,
-    id: string,
-  ) {
-    const res = await request.delete(`${API_URL}/api/sessions/${id}`);
-    expect(res.status()).toBe(200);
-    const body = await res.json();
-    expect(body.ok).toBe(true);
   }
 
   async function createRoutineViaAPI(request: APIRequestContext) {
@@ -74,11 +68,11 @@ test.describe("Integration & API", () => {
       ).toBeVisible();
 
       // Click Routines tab
-      await page.getByText("⏰ Routines").click();
+      await page.getByText("Routines").click();
 
       // Verify RoutinesManager is visible
       await expect(
-        page.getByText("Create Routine"),
+        page.getByRole("button", { name: "+ New" }),
       ).toBeVisible({ timeout: 5000 });
 
       // Verify chat empty state is NOT visible (use chat-specific marker)
@@ -87,11 +81,11 @@ test.describe("Integration & API", () => {
       ).not.toBeVisible();
 
       // Click Chat tab
-      await page.getByText("💬 Chat").click();
+      await page.locator('a[href="#/chat"]').click();
 
       // Verify chat input IS visible again
       await expect(
-        page.locator("input[type='text']"),
+        page.locator("textarea"),
       ).toBeVisible({ timeout: 5000 });
     });
 
@@ -129,7 +123,7 @@ test.describe("Integration & API", () => {
       await page.waitForTimeout(800);
 
       // Click Routines tab while stream is active
-      await page.getByText("⏰ Routines").click();
+      await page.getByText("Routines").click();
 
       // Let any async errors propagate
       await page.waitForTimeout(2000);
@@ -139,15 +133,15 @@ test.describe("Integration & API", () => {
 
       // Verify RoutinesManager is visible
       await expect(
-        page.getByText("Create Routine"),
+        page.getByText("+ New"),
       ).toBeVisible({ timeout: 5000 });
 
       // Switch back to Chat
-      await page.getByText("💬 Chat").click();
+      await page.locator('a[href="#/chat"]').click();
 
       // Verify chat is in a clean state (empty state + input visible)
       await expect(
-        page.locator("input[type='text']"),
+        page.locator("textarea"),
       ).toBeVisible({ timeout: 5000 });
 
       await expect(
@@ -194,6 +188,263 @@ test.describe("Integration & API", () => {
 
       // Clean up route interception
       await page.unroute("**/api/chat");
+    });
+
+    // ── 5.17 Session persistence: mock session with messages ───────────────
+
+    test("5.17 Mock session with messages appears and loads correctly", async ({ request, page }) => {
+      const session = await createSessionViaAPI(request);
+      session.messages = [
+        { role: "user", content: "Hello from test" },
+        { role: "assistant", content: "Hi there! This is a test response." },
+      ];
+      await request.post(`${API_URL}/api/sessions/save`, { data: session });
+
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+
+      await expect(page.locator("text=Hello from test").last()).toBeVisible({ timeout: 10000 });
+      await expect(page.locator("text=Hi there!").last()).toBeVisible({ timeout: 10000 });
+
+      await deleteSessionViaAPI(request, session.id);
+    });
+
+    // ── 5.18 Message persists after switching between sessions ─────────────
+
+    test("5.18 Message persists after switching between sessions", async ({ request, page }) => {
+      const session1 = await createSessionViaAPI(request);
+      session1.title = "Session One";
+      session1.messages = [{ role: "user", content: "First session message" }];
+      await request.post(`${API_URL}/api/sessions/save`, { data: session1 });
+
+      const session2 = await createSessionViaAPI(request);
+      session2.title = "Session Two";
+      session2.messages = [{ role: "user", content: "Second session message" }];
+      await request.post(`${API_URL}/api/sessions/save`, { data: session2 });
+
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session1.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=First session message")).toBeVisible();
+
+      await page.locator("button", { hasText: session2.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=Second session message")).toBeVisible();
+      await expect(page.locator("text=First session message")).not.toBeVisible();
+
+      await page.locator("button", { hasText: session1.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=First session message")).toBeVisible();
+      await expect(page.locator("text=Second session message")).not.toBeVisible();
+
+      await deleteSessionViaAPI(request, session1.id);
+      await deleteSessionViaAPI(request, session2.id);
+    });
+
+    // ── 5.19 Send message, leave, return — message persists ────────────────
+
+    test("5.19 Chat message persists after leaving and returning", async ({ page, request }) => {
+      test.setTimeout(90000);
+      const errors = collectConsoleErrors(page);
+      await mockChatAPI(page);
+
+      const session = await createSessionViaAPI(request);
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+
+      await sendMessage(page, "test message");
+      await page.waitForTimeout(3000);
+
+      await expect(page.locator("text=test message").last()).toBeVisible();
+      await expect(page.locator("text=Hello! I am an AI assistant.").last()).toBeVisible();
+
+      await page.locator("button", { hasText: "New Chat" }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=What can I help with?")).toBeVisible();
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=test message").last()).toBeVisible();
+      await expect(page.locator("text=Hello! I am an AI assistant.").last()).toBeVisible();
+      expect(errors).toHaveLength(0);
+
+      await page.unroute("**/api/chat");
+      await deleteSessionViaAPI(request, session.id);
+    });
+
+    // ── 5.20 Loading state / SSE tokens visible during streaming ─────────────
+
+    test("5.20 Loading state and SSE tokens visible during streaming", async ({ page, request }) => {
+      test.setTimeout(60000);
+      await page.route("**/api/chat", async (route) => {
+        const body = [
+          'data: {"type":"text-start","id":"slow"}',
+          "",
+          'data: {"type":"text-delta","id":"slow","delta":"Hello"}',
+          "",
+          'data: {"type":"text-delta","id":"slow","delta":"!"}',
+          "",
+          'data: {"type":"text-end","id":"slow"}',
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n");
+        await new Promise((r) => setTimeout(r, 3000));
+        await route.fulfill({
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+          body,
+        });
+      });
+
+      const session = await createSessionViaAPI(request);
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+
+      await sendMessage(page, "trigger streaming");
+      await expect(page.locator("textarea")).toBeDisabled({ timeout: 10000 });
+      await expect(page.locator("textarea")).toBeEnabled({ timeout: 45000 });
+      await expect(page.locator("text=Hello!").last()).toBeVisible();
+
+      await page.unroute("**/api/chat");
+      await deleteSessionViaAPI(request, session.id);
+    });
+
+    // ── 5.21 Switch session while streaming — message persists on return ────
+
+    test("5.21 Switch session while streaming, return and see messages", async ({ page, request }) => {
+      test.setTimeout(90000);
+      const errors = collectConsoleErrors(page);
+      await page.route("**/api/chat", async (route) => {
+        const body = [
+          'data: {"type":"text-start","id":"switch-test"}',
+          "",
+          'data: {"type":"text-delta","id":"switch-test","delta":"Partial"}',
+          "",
+        ].join("\n");
+        await route.fulfill({
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+          body,
+        });
+      });
+
+      const session1 = await createSessionViaAPI(request);
+      session1.title = "Active Session";
+      await request.post(`${API_URL}/api/sessions/save`, { data: session1 });
+
+      const session2 = await createSessionViaAPI(request);
+      session2.title = "Other Session";
+      await request.post(`${API_URL}/api/sessions/save`, { data: session2 });
+
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session1.title }).click();
+      await page.waitForTimeout(500);
+      await sendMessage(page, "switch test");
+      await page.waitForTimeout(1000);
+
+      await page.locator("button", { hasText: session2.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=Other Session")).toBeVisible();
+
+      await page.locator("button", { hasText: session1.title }).click();
+      await page.waitForTimeout(500);
+      await expect(page.locator("text=switch test")).toBeVisible();
+      expect(errors).toHaveLength(0);
+
+      await page.unroute("**/api/chat");
+      await deleteSessionViaAPI(request, session1.id);
+      await deleteSessionViaAPI(request, session2.id);
+    });
+
+    // ── 5.22 Multiple rapid session switches — no crash ────────────────────
+
+    test("5.22 Multiple rapid session switches — no crash", async ({ page, request }) => {
+      test.setTimeout(60000);
+      const errors = collectConsoleErrors(page);
+      const sessions = [];
+      for (let i = 0; i < 5; i++) {
+        const s = await createSessionViaAPI(request);
+        s.title = `Rapid Session ${i + 1}`;
+        s.messages = [{ role: "user", content: `Message ${i + 1}` }];
+        await request.post(`${API_URL}/api/sessions/save`, { data: s });
+        sessions.push(s);
+      }
+
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      for (let i = 0; i < 10; i++) {
+        const idx = i % sessions.length;
+        await page.locator("button", { hasText: sessions[idx].title }).click();
+      }
+
+      await page.waitForTimeout(1000);
+      expect(errors).toHaveLength(0);
+
+      for (const s of sessions) {
+        await deleteSessionViaAPI(request, s.id);
+      }
+    });
+
+    // ── 5.23 Network disconnection during streaming — error state ──────────
+
+    test("5.23 Network disconnection during streaming — error state", async ({ page, request }) => {
+      test.setTimeout(60000);
+      const errors = collectConsoleErrors(page);
+      await page.route("**/api/chat", async (route) => {
+        await route.abort("failed");
+      });
+
+      const session = await createSessionViaAPI(request);
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+
+      await sendMessage(page, "network test");
+      await page.waitForTimeout(3000);
+
+      await expect(page.locator("text=network test")).toBeVisible();
+      await expect(page.locator("textarea")).toBeVisible();
+      expect(errors.length).toBeLessThanOrEqual(2);
+
+      await page.unroute("**/api/chat");
+      await deleteSessionViaAPI(request, session.id);
+    });
+
+    // ── 5.24 Empty session — no crash, shows empty state ───────────────────
+
+    test("5.24 Empty session — no crash, shows empty state", async ({ page, request }) => {
+      const errors = collectConsoleErrors(page);
+      const session = await createSessionViaAPI(request);
+      session.messages = [];
+      await request.post(`${API_URL}/api/sessions/save`, { data: session });
+
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.waitForSelector("textarea", { timeout: 15000 });
+
+      await page.locator("button", { hasText: session.title }).click();
+      await page.waitForTimeout(500);
+
+      await expect(page.locator("text=What can I help with?")).toBeVisible({ timeout: 5000 });
+      expect(errors).toHaveLength(0);
+
+      await deleteSessionViaAPI(request, session.id);
     });
   });
 

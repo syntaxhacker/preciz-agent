@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import React from "react";
 
 interface ShimmerProps {
   children: string;
@@ -10,17 +10,14 @@ interface ShimmerProps {
   style?: React.CSSProperties;
 }
 
-export default function Shimmer({
+export default React.memo(function Shimmer({
   children,
   className = "",
   duration = 1,
   spread = 2,
   style,
 }: ShimmerProps) {
-  const dynamicSpread = useMemo(
-    () => (children?.length ?? 0) * spread,
-    [children, spread]
-  );
+  const dynamicSpread = (children?.length ?? 0) * spread;
 
   return (
     <span
@@ -42,4 +39,4 @@ export default function Shimmer({
       {children}
     </span>
   );
-}
+});

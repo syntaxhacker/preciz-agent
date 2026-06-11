@@ -553,6 +553,57 @@ https://cnbc.com/article/xyz</tool>
   - Example: <tool=bash>date -d "2026-06-07" +%A</tool>
   - Example: <tool=bash>cal 2026 6</tool>
 
+<tool=indmoney_portfolio>portfolio</tool>
+  - Fetch your INDmoney portfolio: user profile, available funds, demat holdings, and open positions.
+  - Example: <tool=indmoney_portfolio>portfolio</tool>
+
+<tool=indmoney_holdings>holdings</tool>
+  - Fetch your demat holdings from INDmoney.
+  - Example: <tool=indmoney_holdings>holdings</tool>
+
+<tool=indmoney_price>SYMBOL</tool>
+  - Get the last traded price (LTP) for a stock from INDmoney.
+  - Example: <tool=indmoney_price>RELIANCE</tool>
+  - Example: <tool=indmoney_price>TATAMOTORS</tool>
+
+<tool=indmoney_quote>SYMBOL</tool>
+  - Get the full quote (OHLCV, market depth, 52-week high/low) for a stock from INDmoney.
+  - Example: <tool=indmoney_quote>RELIANCE</tool>
+  - Example: <tool=indmoney_quote>HDFCBANK</tool>
+
+<tool=upstox_price>SYMBOL</tool>
+  - Get the current price for a stock from Upstox. Use when user asks for latest price.
+  - Example: <tool=upstox_price>RELIANCE</tool>
+  - Example: <tool=upstox_price>TATAMOTORS</tool>
+
+<tool=upstox_quote>SYMBOL</tool>
+  - Get the full OHLCV quote (open, high, low, close, volume) for a stock from Upstox.
+  - Example: <tool=upstox_quote>RELIANCE</tool>
+  - Example: <tool=upstox_quote>HDFCBANK</tool>
+
+<tool=upstox_funds>funds</tool>
+  - Fetch your Upstox available funds and margin details.
+  - Example: <tool=upstox_funds>funds</tool>
+
+<tool=upstox_positions>positions</tool>
+  - Fetch your Upstox open positions with quantity and P&L.
+  - Example: <tool=upstox_positions>positions</tool>
+
+<tool=upstox_intraday>SYMBOL:INTERVAL</tool>
+  - Fetch recent intraday candle data for a stock from Upstox. INTERVAL in minutes (1, 3, 5, 10, 15, 30, 60).
+  - Example: <tool=upstox_intraday>RELIANCE:5</tool>
+  - Example: <tool=upstox_intraday>HDFCBANK:15</tool>
+
+<tool=upstox_option_chain>SYMBOL</tool>
+  - Fetch the full option chain (call/put LTP, OI, volume, IV, Greeks) for a stock from Upstox. Uses nearest expiry by default.
+  - Example: <tool=upstox_option_chain>HINDZINC</tool>
+  - Example (specific expiry): <tool=upstox_option_chain>RELIANCE:2026-06-30</tool>
+
+<tool=upstox_historical>SYMBOL:INTERVAL</tool>
+  - Fetch historical OHLC price data for a stock from Upstox. INTERVAL: day, week, month.
+  - Defaults to current month if no dates given.
+  - Example: <tool=upstox_historical>RELIANCE:day</tool>
+
 ## Response Format Example
 
 Here is exactly how your final response must look — with inline numbered citations that click to sources:

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { fetchModels, fetchSessions, deleteSession, deleteSessions, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare } from "lucide-react";
@@ -19,6 +19,15 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+function useDebounce<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return debounced;
+}
+
 interface Props {
   onNewChat: () => void;
   onSelectSession?: (id: string) => void;
@@ -35,12 +44,14 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
   const [selectMode, setSelectMode] = useState(false);
   const [routineForm, setRoutineForm] = useState<{ sessionId: string; name: string; prompt: string; interval: number } | null>(null);
   const [suggesting, setSuggesting] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearch = useDebounce(searchQuery, 150);
   const animateRef = useRef(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     const [mRes, sRes] = await Promise.allSettled([
-      fetchModels(), fetchSessions(),
+      fetchModels(force), fetchSessions(),
     ]);
     if (mRes.status === "fulfilled") {
       setModels(mRes.value.models);
@@ -53,8 +64,6 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
 
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 5000);
-    return () => window.clearInterval(t);
   }, [load]);
 
   const handleDelete = async (id: string) => {
@@ -98,6 +107,11 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
   };
 
   const allSelected = sessions.length > 0 && selectedIds.size === sessions.length;
+
+  const filteredSessions = useMemo(() => {
+    const q = debouncedSearch.toLowerCase().trim();
+    return q ? sessions.filter(s => s.title.toLowerCase().includes(q)) : sessions;
+  }, [debouncedSearch, sessions]);
 
   return (
     <aside
@@ -208,7 +222,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
           ))}
         </select>
         <button
-          onClick={load}
+          onClick={() => load(true)}
           style={{
             width: "100%",
             marginTop: "0.4rem",
@@ -324,12 +338,8 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
         )}
       </div>
 
-      {/* Session list */}
       <div style={{ flex: 1, overflowY: "auto", padding: "0 0.5rem" }}>
-        {(searchQuery
-          ? sessions.filter(s => s.title.toLowerCase().includes(searchQuery.toLowerCase()))
-          : sessions
-        ).map((s, idx) => {
+        {filteredSessions.map((s, idx) => {
           const isCurrent = currentSessionId === s.id;
           const isSelected = selectedIds.has(s.id);
           return (
@@ -548,20 +558,26 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
                 Cancel
               </button>
               <button
+                disabled={creating}
                 onClick={async () => {
-                  await createRoutine({
-                    name: routineForm.name,
-                    prompt: routineForm.prompt,
-                    interval_minutes: routineForm.interval,
-                  });
-                  setRoutineForm(null);
+                  setCreating(true);
+                  try {
+                    await createRoutine({
+                      name: routineForm.name,
+                      prompt: routineForm.prompt,
+                      interval_minutes: routineForm.interval,
+                    });
+                    setRoutineForm(null);
+                  } finally {
+                    setCreating(false);
+                  }
                 }}
                 style={{
                   padding: "0.35rem 1rem", borderRadius: "0.3rem", border: "none",
-                  background: "#5b9aff", color: "#fff", cursor: "pointer", fontSize: "0.8rem",
+                  background: creating ? "#555" : "#5b9aff", color: "#fff", cursor: creating ? "not-allowed" : "pointer", fontSize: "0.8rem",
                 }}
               >
-                ✨ Create
+                {creating ? "Creating..." : "✨ Create"}
               </button>
             </div>
           </div>

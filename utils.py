@@ -184,3 +184,55 @@ def build_memory_context() -> str:
         rate = stats["success"] / max(stats["total"], 1) * 100
         parts.append(f"- {tool}: {stats['success']}/{stats['total']} successful ({rate:.0f}%)")
     return "\n".join(parts)
+
+
+REDDIT_CREDS_DIR = os.path.join(_BASE, "reddit_creds")
+
+def save_reddit_credentials(user_id: str, client_id: str, client_secret: str):
+    os.makedirs(REDDIT_CREDS_DIR, exist_ok=True)
+    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
+    with open(path, "w") as f:
+        json.dump({
+            "user_id": user_id,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "updated": datetime.now(timezone.utc).isoformat(),
+        }, f)
+
+def get_reddit_credentials(user_id: str) -> dict | None:
+    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f)
+
+def delete_reddit_credentials(user_id: str):
+    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
+    if os.path.exists(path):
+        os.remove(path)
+
+
+INDMONEY_TOKENS_DIR = os.path.join(_BASE, "indmoney_tokens")
+
+def save_indmoney_token(user_id: str, access_token: str):
+    os.makedirs(INDMONEY_TOKENS_DIR, exist_ok=True)
+    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
+    with open(path, "w") as f:
+        json.dump({
+            "user_id": user_id,
+            "access_token": access_token,
+            "updated": datetime.now(timezone.utc).isoformat(),
+        }, f)
+
+def get_indmoney_token(user_id: str) -> str | None:
+    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        data = json.load(f)
+    return data.get("access_token")
+
+def delete_indmoney_token(user_id: str):
+    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
+    if os.path.exists(path):
+        os.remove(path)

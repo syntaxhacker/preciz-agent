@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -50,6 +51,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from routers.indmoney import router as indmoney_router
+app.include_router(indmoney_router)
+from routers.upstox import router as upstox_router
+app.include_router(upstox_router)
+
 # ── Models ──────────────────────────────────────────────────────────────────
 
 class ChatRequest(BaseModel):
@@ -58,6 +64,7 @@ class ChatRequest(BaseModel):
     max_rounds: Optional[int] = 12
     id: Optional[str] = None
     selectedChatModel: Optional[str] = None
+    user_id: Optional[str] = None
 
 class RoutineCreate(BaseModel):
     name: str
@@ -77,6 +84,7 @@ class SuggestPromptRequest(BaseModel):
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
 from summarizer.model_utils import get_free_models
+import utils
 from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine, build_routine_prompt_context
 from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
@@ -97,6 +105,7 @@ def _extract_text(msg: dict) -> str:
     return msg.get("content", "")
 
 def _convert_messages(msgs: list) -> list:
+    """Convert messages to flat {role, content} format for agent context."""
     out = []
     for m in msgs:
         role = m.get("role", "user")
@@ -106,6 +115,60 @@ def _convert_messages(msgs: list) -> list:
         elif role == "assistant":
             if content:
                 out.append({"role": "assistant", "content": content})
+        elif role == "tool_result" or role == "tool":
+            out.append({
+                "role": "tool_result",
+                "tool": m.get("tool", "tool"),
+                "content": m.get("content", content),
+            })
+    return out
+
+def _flatten_messages(msgs: list) -> list:
+    """Flatten AI SDK parts-format messages into flat {role, content} format."""
+    out = []
+    for m in msgs:
+        role = m.get("role", "user")
+        if role == "tool" or role == "tool_result":
+            out.append({
+                "role": "tool_result",
+                "tool": m.get("tool", m.get("toolName", "tool")),
+                "input": m.get("input", ""),
+                "content": m.get("content", m.get("output", "")),
+            })
+        elif "parts" in m:
+            buf = ""
+            for p in m.get("parts", []):
+                t = p.get("type", "")
+                if t == "text":
+                    buf += p.get("text", "")
+                elif t == "tool-call":
+                    if buf:
+                        out.append({"role": role, "content": buf})
+                        buf = ""
+                elif t == "tool-result":
+                    if buf:
+                        out.append({"role": role, "content": buf})
+                        buf = ""
+                    out.append({
+                        "role": "tool_result",
+                        "tool": p.get("toolName", "tool"),
+                        "input": "",
+                        "content": p.get("result", ""),
+                    })
+                elif t.startswith("tool-") or t == "dynamic-tool":
+                    if buf:
+                        out.append({"role": role, "content": buf})
+                        buf = ""
+                    out.append({
+                        "role": "tool_result",
+                        "tool": p.get("toolName", p.get("name", t.replace("tool-", ""))),
+                        "input": p.get("input", ""),
+                        "content": p.get("output", "") or p.get("result", ""),
+                    })
+            if buf:
+                out.append({"role": role, "content": buf})
+        else:
+            out.append({"role": role, "content": m.get("content", "")})
     return out
 
 @app.post("/api/chat")
@@ -114,6 +177,7 @@ async def chat_stream(req: ChatRequest):
     max_rounds = req.max_rounds or 12
     conv_messages = _convert_messages(req.messages)
     session_id = req.id
+    user_id = req.user_id
 
     if session_id:
         _active_sessions.add(session_id)
@@ -125,14 +189,10 @@ async def chat_stream(req: ChatRequest):
                 "id": session_id,
                 "title": "Chat",
                 "status": "running",
-                "messages": req.messages,
+                "messages": _flatten_messages(req.messages),
                 "created": datetime.now(timezone.utc).isoformat(),
                 "updated": datetime.now(timezone.utc).isoformat(),
             })
-
-    def _buffer_event(data: dict):
-        if session_id and session_id in _sse_buffers:
-            _sse_buffers[session_id].append(data)
 
     def _buffer_event(data: dict):
         if session_id and session_id in _sse_buffers:
@@ -151,37 +211,60 @@ async def chat_stream(req: ChatRequest):
         loop = asyncio.get_running_loop()
 
         response_text = ""
+        new_messages: list[dict] = []
+        current_text = ""
+
+        def _flush_text():
+            nonlocal current_text
+            if current_text.strip():
+                new_messages.append({"role": "assistant", "content": current_text.strip()})
+            current_text = ""
 
         def _run_agent():
-            nonlocal response_text
+            nonlocal response_text, current_text
             try:
-                for event in agent_chat(conv_messages, model=model, max_rounds=max_rounds):
-                    if isinstance(event, FinalResponse):
-                        response_text = event.text
+                for event in agent_chat(conv_messages, model=model, max_rounds=max_rounds, user_id=user_id):
+                    if isinstance(event, StreamChunk):
+                        current_text += event.text
+                    elif isinstance(event, ToolEvent):
+                        _flush_text()
+                        new_messages.append({
+                            "role": "tool_result",
+                            "tool": event.tool,
+                            "input": event.input,
+                            "content": event.result,
+                        })
+                    elif isinstance(event, FinalResponse):
+                        if current_text.strip():
+                            response_text = event.text
+                        else:
+                            response_text = event.text
+                            current_text = event.text
                     loop.call_soon_threadsafe(queue.put_nowait, event)
+                    # Yield GIL so main event loop can process HTTP requests
+                    time.sleep(0)
+                _flush_text()
                 loop.call_soon_threadsafe(queue.put_nowait, StopIteration)
             except Exception as e:
                 loop.call_soon_threadsafe(queue.put_nowait, e)
             finally:
                 if session_id:
-                    updated = req.messages.copy()
-                    if response_text:
-                        updated.append({
-                            "id": str(uuid.uuid4()),
-                            "role": "assistant",
-                            "content": response_text,
-                        })
+                    existing = load_session(session_id) or {}
+                    all_msgs = _flatten_messages(req.messages) + new_messages
                     save_session({
                         "id": session_id,
+                        "title": existing.get("title", "Chat"),
+                        "model": existing.get("model", model),
+                        "created": existing.get("created", datetime.now(timezone.utc).isoformat()),
                         "status": "completed" if response_text else "interrupted",
-                        "messages": updated,
+                        "messages": all_msgs,
                         "updated": datetime.now(timezone.utc).isoformat(),
                     })
                     try:
                         from utils import update_memory_from_session
                         update_memory_from_session({
                             "id": session_id,
-                            "messages": updated,
+                            "messages": all_msgs,
                         })
                     except Exception:
                         pass
@@ -274,22 +357,22 @@ async def stream_session(session_id: str):
 # ── Models ──────────────────────────────────────────────────────────────────
 
 @app.get("/api/models")
-def list_models():
-    mem = load_memory()
-    free_models = get_free_models(force_refresh=False)
+async def list_models(force: bool = False):
+    mem = await asyncio.to_thread(load_memory)
+    free_models = await asyncio.to_thread(get_free_models, force_refresh=force)
     last_model = mem.get("last_model", DEFAULT_MODEL)
     return {"models": free_models, "last_model": last_model}
 
 # ── Sessions ────────────────────────────────────────────────────────────────
 
 @app.get("/api/sessions")
-def list_sessions_api():
-    sessions = list_sessions()
+async def list_sessions_api():
+    sessions = await asyncio.to_thread(list_sessions)
     for s in sessions:
         if s["id"] in _active_sessions:
             s["status"] = "running"
         else:
-            full = load_session(s["id"])
+            full = await asyncio.to_thread(load_session, s["id"])
             if full:
                 s["status"] = full.get("status", "completed")
                 s["routine_eligible"] = analyze_session_for_routine(full)["qualifies"]
@@ -299,11 +382,11 @@ def list_sessions_api():
     return {"sessions": sessions}
 
 @app.get("/api/sessions/search")
-def search_sessions(q: str = ""):
+async def search_sessions(q: str = ""):
     if not q.strip():
-        return list_sessions_api()
+        return await list_sessions_api()
     ql = q.lower()
-    sessions_dir = os.path.join(os.path.dirname(__file__), "sessions")
+    sessions_dir = utils.SESSIONS_DIR
     os.makedirs(sessions_dir, exist_ok=True)
     results = []
     for fname in os.listdir(sessions_dir):
@@ -326,8 +409,8 @@ def search_sessions(q: str = ""):
     return {"sessions": results}
 
 @app.get("/api/sessions/{session_id}/export")
-def export_session(session_id: str):
-    s = load_session(session_id)
+async def export_session(session_id: str):
+    s = await asyncio.to_thread(load_session, session_id)
     if not s:
         raise HTTPException(404, "Session not found")
     lines = [f"# {s.get('title', 'Chat')}", "", f"*Created: {s.get('created', '')}*", ""]
@@ -350,40 +433,40 @@ def export_session(session_id: str):
     )
 
 @app.get("/api/sessions/{session_id}")
-def get_session(session_id: str):
-    s = load_session(session_id)
+async def get_session(session_id: str):
+    s = await asyncio.to_thread(load_session, session_id)
     if not s:
         raise HTTPException(404, "Session not found")
     return s
 
 @app.delete("/api/sessions/{session_id}")
-def remove_session(session_id: str):
-    delete_session(session_id)
+async def remove_session(session_id: str):
+    await asyncio.to_thread(delete_session, session_id)
     return {"ok": True}
 
 @app.post("/api/sessions/delete")
-def remove_sessions_batch(req: BatchDeleteRequest):
-    delete_sessions(req.ids)
+async def remove_sessions_batch(req: BatchDeleteRequest):
+    await asyncio.to_thread(delete_sessions, req.ids)
     return {"ok": True}
 
 @app.post("/api/sessions/save")
-def save_session_api(data: dict):
+async def save_session_api(data: dict):
     msg_count = len(data.get("messages", []))
     for i, m in enumerate(data.get("messages", [])):
         c = m.get("content", "")
         first_100 = c[:100].replace("\n", "\\n")
         print(f"[DUBUG] save_session {data.get('id','?')} msg[{i}] role={m.get('role')} content_len={len(c)} start={first_100[:60]}")
-    save_session(data)
+    await asyncio.to_thread(save_session, data)
     suggestion = analyze_session_for_routine(data)
     return {"ok": True, "routine_suggestion": suggestion}
 
 @app.post("/api/sessions/{session_id}/suggest-prompt")
 async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
-    session = load_session(session_id)
+    session = await asyncio.to_thread(load_session, session_id)
     if not session:
         raise HTTPException(404, "Session not found")
     context = build_routine_prompt_context(session)
-    model = body.model or load_memory().get("last_model", "openrouter/owl-alpha")
+    model = body.model or (await asyncio.to_thread(load_memory)).get("last_model", "openrouter/owl-alpha")
     system_prompt = (
         "You generate routine prompts. Given a conversation, write a short routine prompt "
         "(under 200 words) telling an AI what to research, which tools to use, what to report. "
@@ -393,11 +476,12 @@ async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
         "Do NOT wrap in quotes. Output ONLY the prompt text, nothing else."
     )
     try:
-        client = OpenAI(
+        from openai import AsyncOpenAI
+        client = AsyncOpenAI(
             base_url="https://openrouter.ai/api/v1",
             api_key=os.getenv("OPENROUTER_API_KEY"),
         )
-        resp = client.chat.completions.create(
+        resp = await client.chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -417,11 +501,19 @@ async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
 # ── Routines ────────────────────────────────────────────────────────────────
 
 @app.get("/api/routines")
-def list_routines_api():
-    return {"routines": list_routines()}
+async def list_routines_api():
+    return {"routines": await asyncio.to_thread(list_routines)}
 
 @app.post("/api/routines")
-def create_routine(r: RoutineCreate):
+async def create_routine(r: RoutineCreate):
+    existing = [ex for ex in await asyncio.to_thread(list_routines) if ex.get("name") == r.name]
+    if existing:
+        ex = existing[0]
+        ex["prompt"] = r.prompt
+        ex["interval_minutes"] = r.interval_minutes
+        ex["enabled"] = True
+        await asyncio.to_thread(save_routine, ex)
+        return ex
     routine = {
         "id": str(uuid.uuid4())[:8],
         "name": r.name,
@@ -433,7 +525,7 @@ def create_routine(r: RoutineCreate):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "results": [],
     }
-    save_routine(routine)
+    await asyncio.to_thread(save_routine, routine)
     return routine
 
 class UpdateRoutineRequest(BaseModel):
@@ -444,13 +536,13 @@ class UpdateRoutineRequest(BaseModel):
     clear_results: Optional[bool] = None
 
 @app.delete("/api/routines/{routine_id}")
-def remove_routine(routine_id: str):
-    _delete_routine(routine_id)
+async def remove_routine(routine_id: str):
+    await asyncio.to_thread(_delete_routine, routine_id)
     return {"ok": True}
 
 @app.patch("/api/routines/{routine_id}")
-def update_routine(routine_id: str, body: UpdateRoutineRequest):
-    routine = load_routine(routine_id)
+async def update_routine(routine_id: str, body: UpdateRoutineRequest):
+    routine = await asyncio.to_thread(load_routine, routine_id)
     if not routine:
         raise HTTPException(404, "Routine not found")
     if body.name is not None:
@@ -466,7 +558,7 @@ def update_routine(routine_id: str, body: UpdateRoutineRequest):
     if body.clear_results:
         routine["results"] = []
         routine["last_run"] = None
-    save_routine(routine)
+    await asyncio.to_thread(save_routine, routine)
     return routine
 
 class RunRoutineRequest(BaseModel):
@@ -474,52 +566,99 @@ class RunRoutineRequest(BaseModel):
 
 @app.post("/api/routines/{routine_id}/run")
 async def run_routine(routine_id: str, body: RunRoutineRequest):
-    routine = load_routine(routine_id)
+    routine = await asyncio.to_thread(load_routine, routine_id)
     if not routine:
         raise HTTPException(404, "Routine not found")
-    model = body.model or load_memory().get("last_model", DEFAULT_MODEL)
-    loop = asyncio.get_event_loop()
-    final_text, session_id = await loop.run_in_executor(None, _run_routine_agent, routine, model)
+    model = body.model or (await asyncio.to_thread(load_memory)).get("last_model", DEFAULT_MODEL)
+    final_text, session_id = await asyncio.to_thread(_run_routine_agent, routine, model)
+    fresh = await asyncio.to_thread(load_routine, routine_id) or routine
     now_iso = datetime.now(timezone.utc).isoformat()
-    interval_min = routine.get("interval_minutes", 60)
-    routine.setdefault("results", []).append({
+    interval_min = fresh.get("interval_minutes", 60)
+    fresh.setdefault("results", []).append({
         "ran_at": now_iso, "summary": final_text[:2000], "session_id": session_id,
     })
-    routine["last_run"] = now_iso
-    routine["next_run"] = (datetime.now(timezone.utc) + timedelta(minutes=interval_min)).isoformat()
-    save_routine(routine)
+    fresh["last_run"] = now_iso
+    fresh["next_run"] = (datetime.now(timezone.utc) + timedelta(minutes=interval_min)).isoformat()
+    await asyncio.to_thread(save_routine, fresh)
     return {"ok": True, "summary": final_text[:500], "session_id": session_id}
 
 # ── Health ──────────────────────────────────────────────────────────────────
 
-import requests as _req
+import httpx
 
 @app.get("/api/health")
-def health():
+async def health():
     searxng_ok = False
     try:
-        r = _req.get(os.getenv("SEARXNG_URL", "http://localhost:4000"), timeout=2)
-        searxng_ok = r.status_code == 200
+        async with httpx.AsyncClient() as client:
+            r = await client.get(os.getenv("SEARXNG_URL", "http://localhost:4000"), timeout=2.0)
+            searxng_ok = r.status_code == 200
     except Exception:
         pass
     return {"status": "ok", "searxng": searxng_ok}
+
+# ── Reddit Credentials (BYOK) ─────────────────────────────────────────────
+
+@app.get("/api/auth/reddit/status")
+async def reddit_status(user_id: str = ""):
+    """Check if user has provided Reddit credentials."""
+    if not user_id:
+        return {"connected": False}
+    from utils import get_reddit_credentials
+    creds = await asyncio.to_thread(get_reddit_credentials, user_id)
+    return {"connected": creds is not None}
+
+@app.post("/api/auth/reddit/credentials")
+async def reddit_save_credentials(data: dict):
+    """Save user's Reddit script app credentials."""
+    user_id = data.get("user_id", "")
+    client_id = data.get("client_id", "")
+    client_secret = data.get("client_secret", "")
+    if not user_id or not client_id or not client_secret:
+        raise HTTPException(400, "user_id, client_id, and client_secret are required")
+    from utils import save_reddit_credentials
+    await asyncio.to_thread(save_reddit_credentials, user_id, client_id, client_secret)
+    return {"ok": True}
+
+@app.post("/api/auth/reddit/disconnect")
+async def reddit_disconnect(data: dict):
+    """Remove stored Reddit credentials for a user."""
+    user_id = data.get("user_id", "")
+    if user_id:
+        from utils import delete_reddit_credentials
+        await asyncio.to_thread(delete_reddit_credentials, user_id)
+    return {"ok": True}
 
 # ── Routine execution helper ────────────────────────────────────────────────
 def _run_routine_agent(routine: dict, model: str) -> tuple[str, str]:
     """Run agent_chat for a routine, save session, return (final_text, session_id)."""
     messages = [{"role": "user", "content": routine["prompt"]}]
     final_text = ""
+    new_messages: list[dict] = []
+    current_text = ""
     try:
         for event in agent_chat(messages, model=model):
-            if isinstance(event, FinalResponse):
+            if isinstance(event, StreamChunk):
+                current_text += event.text
+            elif isinstance(event, ToolEvent):
+                if current_text.strip():
+                    new_messages.append({"role": "assistant", "content": current_text.strip()})
+                    current_text = ""
+                new_messages.append({
+                    "role": "tool_result",
+                    "tool": event.tool,
+                    "input": event.input,
+                    "content": event.result,
+                })
+            elif isinstance(event, FinalResponse):
                 final_text = event.text
+                current_text = event.text
+        if current_text.strip():
+            new_messages.append({"role": "assistant", "content": current_text.strip()})
     except Exception as e:
         final_text = f"Error: {e}"
     session_id = uuid.uuid4().hex[:12]
-    flat = [
-        {"role": "user", "content": routine["prompt"]},
-        {"role": "assistant", "content": final_text},
-    ]
+    flat = [{"role": "user", "content": routine["prompt"]}] + new_messages
     save_session({
         "id": session_id,
         "title": f"Routine: {routine.get('name', '')}",
@@ -565,16 +704,17 @@ async def _worker_loop():
             model = load_memory().get("last_model", DEFAULT_MODEL)
             loop = asyncio.get_event_loop()
             final_text, session_id = await loop.run_in_executor(None, _run_routine_agent, r, model)
+            fresh = load_routine(rid) or r
             now_iso = datetime.now(timezone.utc).isoformat()
-            interval = r.get("interval_minutes", 60)
-            r.setdefault("results", []).append({
+            interval = fresh.get("interval_minutes", 60)
+            fresh.setdefault("results", []).append({
                 "ran_at": now_iso, "summary": final_text[:2000], "session_id": session_id,
             })
-            r["last_run"] = now_iso
-            r["next_run"] = (datetime.now(timezone.utc) + timedelta(minutes=interval)).isoformat()
-            save_routine(r)
+            fresh["last_run"] = now_iso
+            fresh["next_run"] = (datetime.now(timezone.utc) + timedelta(minutes=interval)).isoformat()
+            save_routine(fresh)
             _pending_ids.discard(rid)
-            logger.info("Scheduler: completed routine %s (%s) session=%s", rid, r.get("name"), session_id)
+            logger.info("Scheduler: completed routine %s (%s) session=%s", rid, fresh.get("name"), session_id)
         except Exception as e:
             _pending_ids.discard(rid)
             logger.error("Scheduler: failed routine %s: %s", rid, e)

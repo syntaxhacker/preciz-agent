@@ -42,71 +42,71 @@ test.describe("Advanced Chat", () => {
     expect(foundStructure).toBeTruthy();
   });
 
-  test("2.2 Tool call renders as collapsible <details>", async ({ page }) => {
+  test("2.2 Tool call renders as button", async ({ page }) => {
     test.setTimeout(60000);
     await sendMessage(page, "what tools do you have available?");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
 
-    const details = page.locator("details");
-    const detailsCount = await details.count();
+    const toolButtons = page.locator(".message-fade-in button").filter({ has: page.locator("svg") }).filter({ hasText: /./ });
+    const toolCount = await toolButtons.count();
 
-    if (detailsCount === 0) {
+    if (toolCount === 0) {
       test.skip(true, "No tool calls were made by LLM");
       return;
     }
 
-    const summary = details.first().locator("summary");
-    await expect(summary).toBeVisible();
-    const summaryText = await summary.textContent();
-    expect(summaryText).toBeTruthy();
-    const nonAscii = Array.from(summaryText!).some((ch) => ch.codePointAt(0)! > 127);
-    expect(nonAscii).toBeTruthy();
+    const firstTool = toolButtons.first();
+    await expect(firstTool).toBeVisible();
+    const toolText = await firstTool.textContent();
+    expect(toolText).toBeTruthy();
   });
 
-  test("2.3 Tool output truncated at 1500 chars", async ({ page }) => {
+  test("2.3 Tool output truncated at 2000 chars", async ({ page }) => {
+    test.setTimeout(60000);
     await sendMessage(page, "search for AI news");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
 
-    const details = page.locator("details");
-    const count = await details.count();
+    const toolButtons = page.locator(".message-fade-in button").filter({ has: page.locator("svg") }).filter({ hasText: /./ });
+    const count = await toolButtons.count();
     if (count === 0) {
       test.skip(true, "No tool calls were made");
       return;
     }
 
-    const allDetails = await details.all();
-    for (const detail of allDetails) {
-      const summaryText = await detail.locator("summary").textContent();
-      if (summaryText?.includes("❌")) continue;
+    const allButtons = await toolButtons.all();
+    for (const btn of allButtons) {
+      const btnText = await btn.textContent();
+      if (btnText?.includes("Error")) continue;
 
-      const output = detail.locator(".markdown-content");
+      await btn.click();
+      const parent = btn.locator("xpath=..");
+      const output = parent.locator(".markdown-content");
       const outputText = await output.textContent();
-      if (outputText && outputText.length > 1500) {
-        const truncated = detail.locator("text=...truncated");
+      if (outputText && outputText.length > 2000) {
+        const truncated = parent.locator("text=...truncated");
         await expect(truncated).toBeVisible();
       }
     }
   });
 
-  test("2.4 Tool error state — ❌ icon", async ({ page }) => {
+  test("2.4 Tool error state — Error badge", async ({ page }) => {
     test.setTimeout(60000);
     test.skip(true, "Tool errors are hard to guarantee without mocking");
     await sendMessage(page, "fetch article from https://invalid-url-xyz-123.com");
     await waitForAssistantResponse(page);
 
-    const details = page.locator("details");
-    const count = await details.count();
+    const toolButtons = page.locator(".message-fade-in button").filter({ has: page.locator("svg") }).filter({ hasText: /./ });
+    const count = await toolButtons.count();
     if (count === 0) {
       test.skip();
       return;
     }
 
-    const allDetails = await details.all();
-    for (const detail of allDetails) {
-      const summary = detail.locator("summary");
-      const text = await summary.textContent();
-      if (text?.includes("❌")) {
-        const style = await summary.getAttribute("style");
+    const allButtons = await toolButtons.all();
+    for (const btn of allButtons) {
+      const text = await btn.textContent();
+      if (text?.includes("Error")) {
+        const style = await btn.getAttribute("style");
         expect(style).toBeTruthy();
         return;
       }
@@ -115,8 +115,9 @@ test.describe("Advanced Chat", () => {
   });
 
   test("2.5 Tool part with undefined output — no crash", async ({ page }) => {
+    test.setTimeout(60000);
     await sendMessage(page, "what is the price of TSLA stock");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
 
     expect(errors).toHaveLength(0);
   });
@@ -125,8 +126,8 @@ test.describe("Advanced Chat", () => {
     await sendMessage(page, "what tools do you have available?");
     await waitForAssistantResponse(page);
 
-    const hasDetails = await page.locator("details").count();
-    if (hasDetails > 0) {
+    const hasTools = await page.locator(".message-fade-in button").filter({ has: page.locator("svg") }).filter({ hasText: /./ }).count();
+    if (hasTools > 0) {
       await expect(page.locator(".markdown-content").first()).toBeAttached();
     }
     expect(errors).toHaveLength(0);
@@ -140,14 +141,15 @@ test.describe("Advanced Chat", () => {
   });
 
   test("2.8 Suggestions parse and render", async ({ page }) => {
+    test.setTimeout(60000);
     await sendMessage(page, "what can you help me with?");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
 
-    const suggestionButtons = page.locator("button", { hasText: /^[A-Z]/ });
+    const suggestionButtons = page.locator("main button", { hasText: /^[A-Z]/ });
     const count = await suggestionButtons.count();
     if (count > 0) {
       const firstStyle = await suggestionButtons.first().getAttribute("style");
-      expect(firstStyle).toContain("border-radius: 999px");
+      expect(firstStyle).toContain("border-radius: 9999px");
     } else {
       test.skip(true, "No suggestions rendered by backend");
     }
@@ -161,11 +163,11 @@ test.describe("Advanced Chat", () => {
   });
 
   test("2.10 Click suggestion sends message", async ({ page }) => {
-    test.setTimeout(60000);
+    test.setTimeout(120000);
     await sendMessage(page, "what can you help me with?");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 120000);
 
-    const suggestionButtons = page.locator("button", { hasText: /^[A-Z]/ });
+    const suggestionButtons = page.locator("main button", { hasText: /^[A-Z]/ });
     const count = await suggestionButtons.count();
     if (count === 0) {
       test.skip(true, "No suggestions rendered by backend");
@@ -183,9 +185,9 @@ test.describe("Advanced Chat", () => {
   });
 
   test("2.11 Click suggestion while loading — blocked", async ({ page }) => {
-    const input = page.locator("input[type='text']");
+    const input = page.locator("textarea");
     await sendMessage(page, "hello");
-    const loading = page.locator(".spinner");
+    const loading = page.locator("text=Thinking...");
     try {
       await loading.waitFor({ state: "visible", timeout: 5000 });
     } catch {
@@ -197,8 +199,9 @@ test.describe("Advanced Chat", () => {
   });
 
   test("2.12 Auto-scroll to bottom on new message", async ({ page }) => {
+    test.setTimeout(60000);
     await sendMessage(page, "hello");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
 
     await page.waitForTimeout(500);
 
@@ -210,7 +213,7 @@ test.describe("Advanced Chat", () => {
     await page.waitForTimeout(200);
 
     await sendMessage(page, "tell me more");
-    await waitForAssistantResponse(page);
+    await waitForAssistantResponse(page, 60000);
     await page.waitForTimeout(500);
 
     const scrollY = await page.evaluate(() => window.scrollY);

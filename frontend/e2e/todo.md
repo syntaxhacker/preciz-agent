@@ -1,6 +1,6 @@
 # E2E Test Plan — Preciz Frontend
 
-Total: **~69 tests** across 5 spec files.
+Total: **~75 tests** across 5 spec files.
 
 ## Status Legend
 - ⬜ Not started
@@ -84,7 +84,7 @@ Total: **~69 tests** across 5 spec files.
 | 4.11 | Create with 1000-char prompt → saved, list shows 80-char preview | Very long prompt | | ⬜ |
 | 4.12 | Rapid Run Now (2 clicks) → runs once (blocked by `running` state) | Race condition | Remove `running` guard | ⬜ |
 
-## Agent 5 — Integration & API (`integration.spec.ts`) ~16 tests
+## Agent 5 — Integration & API (`integration.spec.ts`) ~22 tests
 
 | # | Test | Edge Case | Mutation-Sensitive | Status |
 |---|------|-----------|--------------------|--------|
@@ -104,3 +104,11 @@ Total: **~69 tests** across 5 spec files.
 | 5.14 | CORS: `OPTIONS /api/chat` returns `Access-Control-Allow-Origin` header | | | ⬜ |
 | 5.15 | Backend unreachable → chat shows error state in UI | Network failure | Remove `onError` | ⬜ |
 | 5.16 | SSE with malformed event → error state shown | Malformed SSE | Remove `catch {}` | ⬜ |
+| 5.17 | Mock session with messages appears and loads correctly | Mock session | | ⬜ |
+| 5.18 | Message persists after switching between sessions | Session switching | | ⬜ |
+| 5.19 | Chat message persists after leaving and returning | Session persistence | | ⬜ |
+| 5.20 | Loading state and SSE tokens visible during streaming | Streaming state | | ⬜ |
+| 5.21 | Switch session while streaming, return and see messages | Mid-stream switch | | ⬜ |
+| 5.22 | Multiple rapid session switches — no crash | Rapid switches | | ⬜ |
+| 5.23 | Network disconnection during streaming — error state | Network failure | | ⬜ |
+| 5.24 | Empty session — no crash, shows empty state | Empty session | | ⬜ |

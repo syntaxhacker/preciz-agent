@@ -79,17 +79,26 @@ _FREE_MODELS_CACHE = []
 
 def get_free_models(force_refresh=False):
     global _FREE_MODELS_CACHE
-    if _FREE_MODELS_CACHE and not force_refresh:
+    if force_refresh:
+        _FREE_MODELS_CACHE = []
+
+    if _FREE_MODELS_CACHE:
         return _FREE_MODELS_CACHE
 
     memory = load_memory()
     cached = memory.get("free_models")
     cached_at = memory.get("free_models_cached_at")
 
-    if cached and cached_at and not force_refresh:
+    if force_refresh:
+        memory["free_models_cached_at"] = None
+        save_memory(memory)
+        cached = None
+        cached_at = None
+
+    if cached and cached_at:
         try:
             age = (datetime.now() - datetime.fromisoformat(cached_at)).total_seconds()
-            ttl = memory.get("ttl_days", 7) * 86400
+            ttl = memory.get("ttl_days", 1) * 86400
             if age < ttl:
                 _FREE_MODELS_CACHE = cached
                 return cached
