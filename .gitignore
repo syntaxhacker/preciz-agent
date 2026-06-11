@@ -25,6 +25,10 @@ frontend/UI_OVERHAUL.md
 
 # Runtime data & credentials
 memory/memory.json
+routines/*.json
 indmoney_tokens/
 reddit_creds/
 test-results/
+
+# Auto-generated files
+frontend/next-env.d.ts
