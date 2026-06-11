@@ -1020,11 +1020,7 @@ def generate_complete_report(posts, subreddit, time_filter, model=None, mode="to
 
 
 def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top", query=None, subreddits=None):
-    from .prompts import (
-        COMPLETE_REPORT_SYSTEM, COMPLETE_REPORT_USER,
-        WEB_NEWS_REPORT_SYSTEM, WEB_NEWS_REPORT_USER,
-        MULTI_REPORT_SYSTEM, MULTI_REPORT_USER,
-    )
+    from .prompts import ONE_SHOT_PROMPTS, build_report_kwargs
 
     MAX_COMMENT_CHARS = 1500
     post_blocks = []
@@ -1076,27 +1072,10 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
     else:
         header = f"r/{subreddit}"
 
-    if mode == "webnews":
-        sys_prompt = WEB_NEWS_REPORT_SYSTEM
-        user_prompt = WEB_NEWS_REPORT_USER.format(
-            query=query or subreddit, time_filter=time_filter, posts_section=posts_section,
-        )
-    elif mode == "multi":
-        sys_prompt = MULTI_REPORT_SYSTEM
-        user_prompt = MULTI_REPORT_USER.format(
-            subreddits_header=header, time_filter=time_filter, posts_section=posts_section,
-        )
-    elif mode == "urls":
-        from .prompts import GENERIC_REPORT_SYSTEM, GENERIC_REPORT_USER
-        sys_prompt = GENERIC_REPORT_SYSTEM
-        user_prompt = GENERIC_REPORT_USER.format(
-            subreddit=header, time_filter=time_filter, posts_section=posts_section,
-        )
-    else:
-        sys_prompt = COMPLETE_REPORT_SYSTEM
-        user_prompt = COMPLETE_REPORT_USER.format(
-            subreddit=header, time_filter=time_filter, posts_section=posts_section,
-        )
+    sys_prompt, user_prompt_template = ONE_SHOT_PROMPTS[mode]
+    user_prompt = user_prompt_template.format(
+        **build_report_kwargs(mode, header=header, time_filter=time_filter, posts_section=posts_section, query=query),
+    )
 
     return _call_llm(
         messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
@@ -1106,12 +1085,7 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
 
 
 def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", query=None, subreddits=None):
-    from .prompts import (
-        BATCH_SUMMARIZE_SYSTEM, BATCH_SUMMARIZE_USER,
-        BATCH_SUMMARIZE_NEWS_SYSTEM, BATCH_SUMMARIZE_NEWS_USER,
-        BATCH_SYNTHESIS_SYSTEM, BATCH_SYNTHESIS_USER,
-        BATCH_SYNTHESIS_NEWS_SYSTEM, BATCH_SYNTHESIS_NEWS_USER,
-    )
+    from .prompts import BATCH_SUMMARIZE_PROMPTS, BATCH_SYNTHESIS_PROMPTS, build_report_kwargs
     batch_size = strategy["batch_size"]
     all_summaries = []
 
@@ -1119,13 +1093,12 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
         batch = posts[start:start + batch_size]
         post_blocks = _format_post_blocks(batch, mode=mode, subreddit=subreddit)
         posts_section = "\n\n".join(post_blocks)
-        batch_sys = BATCH_SUMMARIZE_NEWS_SYSTEM if mode == "webnews" else BATCH_SUMMARIZE_SYSTEM
-        batch_user = BATCH_SUMMARIZE_NEWS_USER if mode == "webnews" else BATCH_SUMMARIZE_USER
+        batch_sys, batch_user_template = BATCH_SUMMARIZE_PROMPTS.get("webnews" if mode == "webnews" else "default")
         result = _call_llm_json(
             messages=[
                 {"role": "system", "content": batch_sys},
-                {"role": "user", "content": batch_user.format(
-                    posts_section=posts_section,
+                {"role": "user", "content": batch_user_template.format(
+                    **build_report_kwargs(mode, header=header, time_filter=time_filter, posts_section=posts_section),
                 )},
             ],
             model=model,
@@ -1144,30 +1117,13 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
     else:
         header = f"r/{subreddit}"
 
-    if mode == "webnews":
-        synthesis_sys = BATCH_SYNTHESIS_NEWS_SYSTEM
-        synthesis_user = BATCH_SYNTHESIS_NEWS_USER.format(
-            query=query or subreddit, time_filter=time_filter,
-            all_summaries=all_summaries_text,
-        )
-    elif mode == "multi":
-        from .prompts import MULTI_REPORT_SYSTEM, MULTI_REPORT_USER
-        synthesis_sys = MULTI_REPORT_SYSTEM
-        synthesis_user = MULTI_REPORT_USER.format(
-            subreddits_header=header, time_filter=time_filter, posts_section=all_summaries_text,
-        )
-    elif mode == "urls":
-        from .prompts import GENERIC_REPORT_SYSTEM, GENERIC_REPORT_USER
-        synthesis_sys = GENERIC_REPORT_SYSTEM
-        synthesis_user = GENERIC_REPORT_USER.format(
-            subreddit=header, time_filter=time_filter, posts_section=all_summaries_text,
-        )
-    else:
-        synthesis_sys = BATCH_SYNTHESIS_SYSTEM
-        synthesis_user = BATCH_SYNTHESIS_USER.format(
-            subreddit=header, time_filter=time_filter,
-            all_summaries=all_summaries_text,
-        )
+    synthesis_sys, synthesis_user_template = BATCH_SYNTHESIS_PROMPTS.get(mode, BATCH_SYNTHESIS_PROMPTS["default"])
+    synthesis_user = synthesis_user_template.format(
+        **build_report_kwargs(
+            mode, header=header, time_filter=time_filter,
+            all_summaries=all_summaries_text, posts_section=all_summaries_text, query=query,
+        ),
+    )
 
     return _call_llm(
         messages=[{"role": "system", "content": synthesis_sys}, {"role": "user", "content": synthesis_user}],
