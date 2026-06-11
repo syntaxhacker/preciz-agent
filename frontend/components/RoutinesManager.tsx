@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { fetchRoutines, createRoutine, deleteRoutine, runRoutine, updateRoutine } from "@/lib/api";
 import type { Routine } from "@/types";
 
@@ -47,12 +47,14 @@ interface Props {
 type SortKey = "name" | "interval_minutes" | "last_run" | "next_run" | "results";
 
 export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Props) {
+  const navigate = useNavigate();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   const [newInterval, setNewInterval] = useState("1 hour");
   const [showForm, setShowForm] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -72,8 +74,6 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
 
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 10000);
-    return () => window.clearInterval(t);
   }, [load]);
 
   useEffect(() => {
@@ -87,16 +87,21 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
   }, []);
 
   const handleCreate = async () => {
-    if (!newName.trim() || !newPrompt.trim()) return;
-    await createRoutine({
-      name: newName.trim(),
-      prompt: newPrompt.trim(),
-      interval_minutes: INTERVAL_OPTS[newInterval] || 60,
-    });
-    setNewName("");
-    setNewPrompt("");
-    setShowForm(false);
-    load();
+    if (!newName.trim() || !newPrompt.trim() || creating) return;
+    setCreating(true);
+    try {
+      await createRoutine({
+        name: newName.trim(),
+        prompt: newPrompt.trim(),
+        interval_minutes: INTERVAL_OPTS[newInterval] || 60,
+      });
+      setNewName("");
+      setNewPrompt("");
+      setShowForm(false);
+      load();
+    } finally {
+      setCreating(false);
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -184,7 +189,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     return sorted;
   }, [routines, searchQuery, sortKey, sortDir]);
 
-  const iconBtn = (onClick: (e: React.MouseEvent) => void, label: string, title: string) => (
+  const iconBtn = useCallback((onClick: (e: React.MouseEvent) => void, label: string, title: string) => (
     <button
       onClick={onClick}
       title={title}
@@ -199,7 +204,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     >
       {label}
     </button>
-  );
+  ), []);
 
   const downloadSummary = (r: Routine) => {
     const last = r.results?.[r.results.length - 1];
@@ -300,14 +305,16 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
             {Object.keys(INTERVAL_OPTS).map((k) => <option key={k}>{k}</option>)}
           </select>
           <button
+            disabled={creating}
             onClick={handleCreate}
             style={{
               padding: "0.3rem 0.6rem", borderRadius: "0.25rem", border: "none",
-              background: "var(--foreground)", color: "var(--background)",
-              cursor: "pointer", fontSize: "0.78rem", fontWeight: 500,
+              background: creating ? "var(--muted)" : "var(--foreground)",
+              color: "var(--background)",
+              cursor: creating ? "not-allowed" : "pointer", fontSize: "0.78rem", fontWeight: 500,
             }}
           >
-            Create
+            {creating ? "Creating..." : "Create"}
           </button>
           <button
             onClick={() => setShowForm(false)}
@@ -368,10 +375,10 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
             >
               {/* Status */}
               <span style={{
-                color: isRunning ? "var(--green)" : isActive ? (hasValidLast ? "var(--green)" : "var(--muted-foreground)") : "var(--muted-foreground)",
+                color: isRunning ? "var(--green)" : isActive ? "var(--green)" : "var(--muted-foreground)",
                 fontSize: "0.65rem", textAlign: "center",
               }}>
-                {isRunning ? "○" : isActive ? (hasValidLast ? "●" : "○") : "—"}
+                {isRunning ? "○" : isActive ? "●" : "—"}
               </span>
 
               {/* Name */}
@@ -542,7 +549,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                     }}
                     onClick={() => {
                       if (res.session_id) {
-                        window.location.hash = `#/chat?s=${res.session_id}`;
+                        navigate(`/chat?s=${res.session_id}`);
                       }
                     }}
                   >
