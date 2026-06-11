@@ -22,3 +22,9 @@ frontend/*.tsbuildinfo
 .DS_Store
 Thumbs.db
 frontend/UI_OVERHAUL.md
+
+# Runtime data & credentials
+memory/memory.json
+indmoney_tokens/
+reddit_creds/
+test-results/
