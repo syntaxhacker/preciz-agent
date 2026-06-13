@@ -40,6 +40,21 @@ cd frontend && bunx tsc --noEmit
 cd frontend && bunx playwright test
 ```
 
+### Tool Integration Tests (Chat API)
+
+Validates that all LLM tools (web_search, reddit_top, linkedin_jobs, fact_check, etc.) are properly dispatched and return results through the chat SSE stream:
+
+```bash
+# Requires running backend (./run.sh backend or dev)
+python scripts/test_all_tools.py
+# Custom auth:
+python scripts/test_all_tools.py --username myuser --password mypass
+# Custom server:
+python scripts/test_all_tools.py --url http://localhost:8000
+```
+
+Tests greet, web_search, reddit_top, reddit_search, multi_reddit, linkedin_jobs, fact_check, fetch_article, generate_report, and bash date — verifying each tool is called with correct parameters via `tool-input-start` SSE events.
+
 ## Conventions
 
 - **Timestamps**: Always display in human-readable format (`timeAgo()` helper — "2m ago", "3h ago", "Jun 8") — never raw ISO strings
