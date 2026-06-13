@@ -6,7 +6,7 @@ import { DefaultChatTransport } from "ai";
 import ChatMessage from "./ChatMessage";
 import Greeting from "./Greeting";
 import Suggestions from "./Suggestions";
-import { saveSession, getUserId } from "@/lib/api";
+import { getUserId, getToken } from "@/lib/api";
 import type { UIMessage } from "ai";
 
 interface Props {
@@ -36,11 +36,14 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const transport = useMemo(() => new DefaultChatTransport({
+    body: { model, max_rounds: 12, user_id: getUserId() },
+    headers: () => ({ Authorization: `Bearer ${getToken()}` }),
+  }), [model]);
+
   const chat = useChat({
     ...(sessionId != null ? { id: sessionId } : {}),
-    transport: new DefaultChatTransport({
-      body: { model, max_rounds: 12, user_id: getUserId() },
-    }),
+    transport,
     experimental_throttle: 50, // batch token updates every 50ms for smoother UI
     onError: (err) => console.error("useChat error:", err),
   });
@@ -54,58 +57,66 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
     }
   }, [sessionId, chat.id, chat.messages.length, chat.status, onSessionReady]);
 
+  useEffect(() => {
+    if (!sessionId) sessionIdNotified.current = false;
+  }, [sessionId]);
+
   // Load session data when sessionId changes
   const lastLoadedId = useRef<string | null>(null);
   useEffect(() => {
-    if (sessionId && sessionId !== lastLoadedId.current) {
-      lastLoadedId.current = sessionId;
-      import("@/lib/api").then((api) =>
-        api.fetchSession(sessionId).then((data) => {
-          if (data?.created) createdRef.current = data.created;
-          if (data?.messages?.length) {
-            const raw: UIMessage[] = data.messages.map((m: any, i: number) => {
-              if (m.role === "tool_result" || (m.role === "tool" && (m.tool || m.input))) {
-                return {
-                  id: `msg_${i}`,
-                  role: "tool" as any,
-                  parts: [{
-                    type: `tool-${m.tool || "tool"}` as any,
-                    toolCallId: `saved_${i}`,
-                    toolName: m.tool || "tool",
-                    input: m.input || "",
-                    output: m.content || "",
-                    state: "output-available" as const,
-                  }],
-                } as any;
-              }
-              return {
-                id: `msg_${i}`,
-                role: m.role,
-                parts: [{ type: "text", text: m.content || "" }],
-              } as any;
-            });
-            // Merge trailing tool messages back into their preceding assistant
-            const msgs: UIMessage[] = [];
-            for (let i = 0; i < raw.length; i++) {
-              const m = raw[i];
-              if ((m as any).role === "assistant") {
-                const merged = { id: m.id, role: "assistant" as const, parts: [...m.parts] };
-                let j = i + 1;
-                while (j < raw.length && (raw[j] as any).role === "tool") {
-                  merged.parts.push(...raw[j].parts);
-                  j++;
-                }
-                msgs.push(merged as any as UIMessage);
-                i = j - 1;
-              } else {
-                msgs.push(m);
-              }
-            }
-            chat.setMessages(msgs);
+    let cancelled = false;
+    if (!sessionId) return;
+    (async () => {
+      try {
+        const api = await import("@/lib/api");
+        const data = await api.fetchSession(sessionId);
+        if (cancelled) return;
+
+        if (!data?.messages?.length) return;
+        const raw: UIMessage[] = data.messages.map((m: any, i: number) => {
+          if (m.role === "tool_result" || (m.role === "tool" && (m.tool || m.input))) {
+            return {
+              id: `msg_${i}`,
+              role: "tool" as any,
+              parts: [{
+                type: `tool-${m.tool || "tool"}` as any,
+                toolCallId: `saved_${i}`,
+                toolName: m.tool || "tool",
+                input: m.input || "",
+                output: m.content || "",
+                state: "output-available" as const,
+              }],
+            } as any;
           }
-        })
-      ).catch(() => {});
-    }
+          return {
+            id: `msg_${i}`,
+            role: m.role,
+            parts: [{ type: "text", text: m.content || "" }],
+          } as any;
+        });
+        // Merge trailing tool messages back into their preceding assistant
+        const msgs: UIMessage[] = [];
+        for (let i = 0; i < raw.length; i++) {
+          const m = raw[i];
+          if ((m as any).role === "assistant") {
+            const merged = { id: m.id, role: "assistant" as const, parts: [...m.parts] };
+            let j = i + 1;
+            while (j < raw.length && (raw[j] as any).role === "tool") {
+              merged.parts.push(...raw[j].parts);
+              j++;
+            }
+            msgs.push(merged as any as UIMessage);
+            i = j - 1;
+          } else {
+            msgs.push(m);
+          }
+        }
+        chat.setMessages(msgs);
+      } catch (e) {
+        if (!cancelled) console.error("session load error:", e);
+      }
+    })();
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
@@ -115,57 +126,12 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
     bottomRef.current?.scrollIntoView({ behavior: isLoading ? "auto" : "smooth" });
   }, [chat.messages.length, chat.status, isLoading]);
 
-  // Auto-save
-  const savedRef = useRef({ count: 0, id: "" });
-  const createdRef = useRef("");
   useEffect(() => {
-    const last = chat.messages[chat.messages.length - 1];
-    if (last?.role === "assistant" && chat.status === "ready" && chat.messages.length > 0 &&
-        (savedRef.current.count !== chat.messages.length || savedRef.current.id !== chat.id)) {
-      savedRef.current = { count: chat.messages.length, id: chat.id };
-      const text = stripSuggestions(textFromParts(last.parts));
-      const flatMessages = chat.messages.flatMap(m => {
-        const isToolPart = (p: any) => p.type === "dynamic-tool" || p.type.startsWith("tool-");
-        const role = (m as any).role as string;
-        if (role === "tool" && m.parts.some(isToolPart)) {
-          return m.parts.filter(isToolPart).map((p: any) => ({
-            role: "tool_result" as const,
-            tool: p.toolName ?? p.type?.replace("tool-", "") ?? "tool",
-            input: typeof p.input === "string" ? p.input : JSON.stringify(p.input ?? ""),
-            content: p.output !== undefined ? (typeof p.output === "string" ? p.output : JSON.stringify(p.output)) : "",
-          }));
-        }
-        if (m.role === "assistant" && m.parts.some(isToolPart)) {
-          const result: any[] = [];
-          let buf = "";
-          for (const p of m.parts) {
-            if (isToolPart(p)) {
-              if (buf) { result.push({ role: "assistant", content: buf }); buf = ""; }
-              result.push({
-                role: "tool_result" as const,
-                tool: (p as any).toolName ?? (p as any).type?.replace("tool-", "") ?? "tool",
-                input: typeof (p as any).input === "string" ? (p as any).input : JSON.stringify((p as any).input ?? ""),
-                content: (p as any).output !== undefined ? (typeof (p as any).output === "string" ? (p as any).output : JSON.stringify((p as any).output)) : "",
-              });
-            } else if (p.type === "text") {
-              buf += (p as any).text || "";
-            }
-          }
-          if (buf) { result.push({ role: "assistant", content: buf }); }
-          return result.length > 0 ? result : [{ role: "assistant", content: "" }];
-        }
-        return [{ role: m.role, content: textFromParts(m.parts) }];
-      });
-      saveSession({
-        id: chat.id,
-        title: text.slice(0, 50) || "Chat",
-        model,
-        created: createdRef.current || new Date().toISOString(),
-        updated: new Date().toISOString(),
-        messages: flatMessages,
-      }).catch(() => {});
+    if (pendingRoutinePrompt && chat.status === "ready") {
+      chat.sendMessage({ text: pendingRoutinePrompt });
+      onPromptConsumed?.();
     }
-  }, [chat.status, chat.messages.length, chat.id, model]);
+  }, [pendingRoutinePrompt, chat.status, chat.sendMessage, onPromptConsumed]);
 
   // Suggestions
   const lastMsg = chat.messages[chat.messages.length - 1] as any;
@@ -217,11 +183,20 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
 
   const handleSuggestion = useCallback((s: string) => {
     if (chat.status === "submitted" || chat.status === "streaming") return;
-    chat.sendMessage({ text: s }).catch((err: any) => console.error("sendMessage error:", err));
+    if (isSendingRef.current) return;
+    isSendingRef.current = true;
+    chat.sendMessage({ text: s })
+      .catch((err: any) => console.error("sendMessage error:", err))
+      .finally(() => { isSendingRef.current = false; });
   }, [chat.status, chat.sendMessage]);
+
+  useEffect(() => {
+    if (chat.status === "ready") isSendingRef.current = false;
+  }, [chat.status]);
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, background: "var(--background)" }}>
+      <div data-testid="msg-count" style={{ display: "none" }}>{chat.messages.length}</div>
       <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
         {chat.messages.length === 0 && !isLoading && (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100%", padding: "4rem 1rem" }}>
@@ -231,7 +206,7 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
         <div style={{ maxWidth: "56rem", margin: "0 auto", padding: "1.5rem 0.5rem", display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           {chat.messages.map((msg, i) => (
             <ChatMessage
-              key={msg.id || i}
+              key={`${msg.id}-${i}`}
               msg={msg}
               index={i}
               isLoading={isLoading && i === chat.messages.length - 1}

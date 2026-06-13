@@ -35,9 +35,11 @@ interface Props {
   apiOk?: boolean | null;
   model: string;
   onModelChange: (model: string) => void;
+  username?: string;
+  onLogout?: () => void;
 }
 
-export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, apiOk, model, onModelChange }: Props) {
+export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, apiOk, model, onModelChange, username, onLogout }: Props) {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -88,11 +90,18 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
     });
   };
 
+  const filteredSessions = useMemo(() => {
+    const q = debouncedSearch.toLowerCase().trim();
+    return q ? sessions.filter(s => s.title.toLowerCase().includes(q)) : sessions;
+  }, [debouncedSearch, sessions]);
+
+  const allSelected = filteredSessions.length > 0 && selectedIds.size === filteredSessions.length;
+
   const toggleSelectAll = () => {
-    if (selectedIds.size === sessions.length) {
+    if (selectedIds.size === filteredSessions.length) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(sessions.map(s => s.id)));
+      setSelectedIds(new Set(filteredSessions.map(s => s.id)));
     }
   };
 
@@ -105,13 +114,6 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
     const ctxStr = ctx >= 1_048_576 ? ` (${ctx / 1_048_576}M)` : ctx >= 1024 ? ` (${ctx / 1024}K)` : "";
     return `${m.name}${ctxStr}`;
   };
-
-  const allSelected = sessions.length > 0 && selectedIds.size === sessions.length;
-
-  const filteredSessions = useMemo(() => {
-    const q = debouncedSearch.toLowerCase().trim();
-    return q ? sessions.filter(s => s.title.toLowerCase().includes(q)) : sessions;
-  }, [debouncedSearch, sessions]);
 
   return (
     <aside
@@ -581,6 +583,29 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {username && (
+        <div style={{
+          display: "flex", alignItems: "center", gap: 8, padding: "12px 16px",
+          borderTop: "1px solid var(--border, #2a2a2a)", marginTop: "auto",
+          background: "var(--sidebar-bg, #1a1a1a)",
+        }}>
+          <div style={{ flex: 1, fontSize: 13, color: "var(--muted, #888)" }}>
+            {username}
+          </div>
+          {onLogout && (
+            <button
+              onClick={onLogout}
+              style={{
+                background: "none", border: "none", color: "var(--destructive, #e5484d)",
+                cursor: "pointer", fontSize: 12, padding: "4px 8px", borderRadius: 4,
+              }}
+            >
+              Logout
+            </button>
+          )}
         </div>
       )}
     </aside>

@@ -1,9 +1,30 @@
-import type { SessionSummary, ModelInfo, Routine, RoutineSuggestion } from "@/types";
+import type { SessionSummary, ModelInfo, Routine, RoutineSuggestion, User } from "@/types";
 
 const API = "/api";
+const TOKEN_KEY = "preciz-token";
 
 function dispatchApi(ok: boolean) {
   window.dispatchEvent(new CustomEvent("api-status", { detail: { ok } }));
+}
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string) {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
 }
 
 export function listenApiStatus(cb: (ok: boolean) => void) {
@@ -13,13 +34,13 @@ export function listenApiStatus(cb: (ok: boolean) => void) {
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init);
+  const r = await fetch(url, { ...init, headers: { ...authHeaders(), ...init?.headers } });
   if (!r.ok) { dispatchApi(false); throw new Error(`API error: ${r.status}`); }
   return r.json();
 }
 
 async function apiVoid(url: string, init?: RequestInit): Promise<void> {
-  const r = await fetch(url, init);
+  const r = await fetch(url, { ...init, headers: { ...authHeaders(), ...init?.headers } });
   if (!r.ok) { dispatchApi(false); throw new Error(`API error: ${r.status}`); }
 }
 
@@ -39,10 +60,13 @@ export async function fetchSession(id: string): Promise<any> {
 export async function saveSession(session: any): Promise<{ ok: boolean; routine_suggestion?: RoutineSuggestion }> {
   const r = await fetch(`${API}/sessions/save`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(session),
   });
-  if (!r.ok) dispatchApi(false);
+  if (!r.ok) {
+    dispatchApi(false);
+    throw new Error(`Save failed: ${r.status}`);
+  }
   return r.json();
 }
 
@@ -186,4 +210,54 @@ export async function getUpstoxIntraday(symbol: string, interval: string = "1"):
 export async function getUpstoxOptionChain(symbol: string, expiryDate?: string): Promise<{ symbol: string; expiry: string; data: any[] }> {
   const qs = expiryDate ? `?expiry_date=${encodeURIComponent(expiryDate)}` : "";
   return apiFetch(`${API}/upstox/option-chain/${encodeURIComponent(symbol)}${qs}`);
+}
+
+export async function loginAPI(username: string, password: string): Promise<{ token: string; username: string; role: string }> {
+  const r = await fetch(`${API}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ error: "Login failed" }));
+    throw new Error(err.error || "Login failed");
+  }
+  return r.json();
+}
+
+export async function registerAPI(username: string, password: string): Promise<{ token: string; username: string; role: string }> {
+  const r = await fetch(`${API}/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ error: "Registration failed" }));
+    throw new Error(err.error || "Registration failed");
+  }
+  return r.json();
+}
+
+export async function verifyToken(token: string): Promise<{ username: string; role: string } | null> {
+  try {
+    const r = await fetch(`${API}/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!r.ok) return null;
+    return r.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAuthStatus(): Promise<{ auth_required: boolean; default_username?: string | null }> {
+  try {
+    const r = await fetch(`${API}/auth/status`);
+    if (!r.ok) return { auth_required: true };
+    return r.json();
+  } catch {
+    return { auth_required: true };
+  }
 }

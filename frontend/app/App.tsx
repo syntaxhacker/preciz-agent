@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState, useMemo, Suspense, lazy } from "react
 import { HashRouter, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "@/components/Sidebar";
 import ChatContainer from "@/components/ChatContainer";
-import { getUserId } from "@/lib/api";
+import LoginPage from "@/components/LoginPage";
+import RegisterPage from "@/components/RegisterPage";
+import { getUserId, getToken, setToken, clearToken, loginAPI, registerAPI, verifyToken, fetchAuthStatus } from "@/lib/api";
+import type { User } from "@/types";
 
 const RoutinesManager = lazy(() => import("@/components/RoutinesManager"));
 const Settings = lazy(() => import("@/components/Settings"));
@@ -25,9 +28,28 @@ function AppInner() {
     return "openrouter/owl-alpha";
   });
   const [mermaidCode, setMermaidCode] = useState<string | null>(null);
+  const [auth, setAuth] = useState<{ token: string; username: string; role: string } | null>(() => {
+    const token = getToken();
+    return token ? { token, username: "", role: "" } : null;
+  });
+  const [showRegister, setShowRegister] = useState(false);
+  const [authLoading, setAuthLoading] = useState(!!getToken());
+
   const handleModelChange = (m: string) => {
     setModel(m);
     localStorage.setItem("preciz-model", m);
+  };
+
+  const handleLogin = (token: string, username: string, role: string) => {
+    setToken(token);
+    setAuth({ token, username, role });
+    setShowRegister(false);
+  };
+
+  const handleLogout = () => {
+    clearToken();
+    setAuth(null);
+    navigate("/chat", { replace: true });
   };
 
   const tab = location.pathname === "/routines" ? "routines" as const : location.pathname === "/settings" ? "settings" as const : "chat" as const;
@@ -57,9 +79,15 @@ function AppInner() {
       if (baseSearch) {
         const hash = window.location.hash || "#/";
         const hashPath = hash.startsWith("#") ? hash.slice(1) : hash;
-        const hasQuery = hashPath.includes("?");
-        const newHash = hashPath + (hasQuery ? "&" : "?") + baseSearch.slice(1);
-        navigate(newHash, { replace: true });
+        const params = new URLSearchParams(baseSearch.slice(1));
+        const hashParams = new URLSearchParams(hash.split('?')[1] || '');
+        let merged = hashPath;
+        params.forEach((v, k) => {
+          if (!hashParams.has(k)) {
+            merged += (merged.includes('?') ? '&' : '?') + `${k}=${v}`;
+          }
+        });
+        navigate(merged, { replace: true });
       }
     }
   }, [navigate]);
@@ -67,6 +95,37 @@ function AppInner() {
   useEffect(() => {
     checkApi();
   }, [checkApi]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAuthStatus().then(status => {
+      if (cancelled) return;
+      if (!status.auth_required) {
+        setAuth({ token: "disabled", username: status.default_username || "qa", role: "user" });
+        setAuthLoading(false);
+        return;
+      }
+      const token = getToken();
+      if (!token) {
+        setAuthLoading(false);
+        return;
+      }
+      verifyToken(token).then(data => {
+        if (cancelled) return;
+        if (data) {
+          setAuth({ token, username: data.username, role: data.role });
+        } else {
+          clearToken();
+          setAuth(null);
+        }
+      }).finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+    }).catch(() => {
+      if (!cancelled) setAuthLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const handleNewChat = useCallback(() => {
     navigate("/chat");
@@ -90,6 +149,26 @@ function AppInner() {
     navigate(`/chat?s=${id}`, { replace: true });
   }, [navigate]);
 
+  if (authLoading) {
+    return (
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "center",
+        height: "100vh", background: "var(--background, #0f0f0f)",
+        color: "var(--foreground, #e0e0e0)", fontFamily: "sans-serif",
+      }}>
+        Loading...
+      </div>
+    );
+  }
+
+  if (!auth) {
+    return showRegister ? (
+      <RegisterPage onLogin={handleLogin} onSwitchToLogin={() => setShowRegister(false)} />
+    ) : (
+      <LoginPage onLogin={handleLogin} onSwitchToRegister={() => setShowRegister(true)} />
+    );
+  }
+
   return (
     <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
       <div style={{
@@ -106,6 +185,8 @@ function AppInner() {
           apiOk={apiOk}
           model={model}
           onModelChange={handleModelChange}
+          username={auth.username}
+          onLogout={handleLogout}
         />
       </div>
       <main style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "var(--background)" }}>

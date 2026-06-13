@@ -1,29 +1,76 @@
 import os
 import json
 import tempfile
+import contextvars
+import shutil
 from datetime import datetime, timezone, timedelta
 
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
-MEMORY_PATH = os.path.join(_BASE, "memory", "memory.json")
+_DATA_DIR = os.environ.get("PRECIZ_DATA_DIR", _BASE)
+current_username = contextvars.ContextVar('current_username', default=None)
+
+
+def _user_data_dir(username=None):
+    if username is None:
+        username = current_username.get()
+    if username is None:
+        username = os.environ.get("PRECIZ_DEFAULT_USER", "admin")
+    return os.path.join(_DATA_DIR, "data", username)
+
+
+def memory_path(username=None):
+    return os.path.join(_user_data_dir(username), "memory", "memory.json")
+
+
+def sessions_dir(username=None):
+    return os.path.join(_user_data_dir(username), "sessions/")
+
+
+def routines_dir(username=None):
+    return os.path.join(_user_data_dir(username), "routines/")
+
+
+def reddit_creds_dir(username=None):
+    return os.path.join(_user_data_dir(username), "reddit_creds/")
+
+
+def indmoney_tokens_dir(username=None):
+    return os.path.join(_user_data_dir(username), "indmoney_tokens/")
+
 
 def load_memory():
-    os.makedirs(os.path.dirname(MEMORY_PATH), exist_ok=True)
-    if not os.path.exists(MEMORY_PATH):
+    _p = memory_path()
+    os.makedirs(os.path.dirname(_p), exist_ok=True)
+    if not os.path.exists(_p):
         return {"ttl_days": 7, "model_cache": {}}
-    with open(MEMORY_PATH) as f:
-        return json.load(f)
+    try:
+        with open(_p) as f:
+            return json.load(f)
+    except json.JSONDecodeError:
+        return {"ttl_days": 7, "model_cache": {}}
 
 def save_memory(memory):
-    with open(MEMORY_PATH, "w") as f:
-        json.dump(memory, f, indent=2)
+    _p = memory_path()
+    os.makedirs(os.path.dirname(_p), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(_p), suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(memory, f, indent=2)
+        os.replace(tmp, _p)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
 
-SESSIONS_DIR = os.path.join(_BASE, "sessions")
 
 def save_session(session):
-    os.makedirs(SESSIONS_DIR, exist_ok=True)
-    path = os.path.join(SESSIONS_DIR, f"{session['id']}.json")
-    fd, tmp = tempfile.mkstemp(dir=SESSIONS_DIR, suffix=".json")
+    _d = sessions_dir()
+    os.makedirs(_d, exist_ok=True)
+    path = os.path.join(_d, f"{session['id']}.json")
+    fd, tmp = tempfile.mkstemp(dir=_d, suffix=".json")
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(session, f, indent=2)
@@ -36,19 +83,21 @@ def save_session(session):
         raise
 
 def load_session(session_id):
-    path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
+    _d = sessions_dir()
+    path = os.path.join(_d, f"{session_id}.json")
     if not os.path.exists(path):
         return None
     with open(path) as f:
         return json.load(f)
 
 def list_sessions():
-    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    _d = sessions_dir()
+    os.makedirs(_d, exist_ok=True)
     sessions = []
-    for fname in os.listdir(SESSIONS_DIR):
+    for fname in os.listdir(_d):
         if fname.endswith(".json"):
             try:
-                with open(os.path.join(SESSIONS_DIR, fname)) as f:
+                with open(os.path.join(_d, fname)) as f:
                     s = json.load(f)
                     sessions.append({
                         "id": s["id"],
@@ -63,7 +112,8 @@ def list_sessions():
     return sessions
 
 def delete_session(session_id):
-    path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
+    _d = sessions_dir()
+    path = os.path.join(_d, f"{session_id}.json")
     if os.path.exists(path):
         os.remove(path)
 
@@ -71,12 +121,12 @@ def delete_sessions(ids: list):
     for session_id in ids:
         delete_session(session_id)
 
-ROUTINES_DIR = os.path.join(_BASE, "routines")
 
 def save_routine(routine):
-    os.makedirs(ROUTINES_DIR, exist_ok=True)
-    path = os.path.join(ROUTINES_DIR, f"{routine['id']}.json")
-    fd, tmp = tempfile.mkstemp(dir=ROUTINES_DIR, suffix=".json")
+    _d = routines_dir()
+    os.makedirs(_d, exist_ok=True)
+    path = os.path.join(_d, f"{routine['id']}.json")
+    fd, tmp = tempfile.mkstemp(dir=_d, suffix=".json")
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(routine, f, indent=2)
@@ -89,20 +139,22 @@ def save_routine(routine):
         raise
 
 def load_routine(routine_id):
-    path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
+    _d = routines_dir()
+    path = os.path.join(_d, f"{routine_id}.json")
     if not os.path.exists(path):
         return None
     with open(path) as f:
         return json.load(f)
 
 def list_routines():
-    os.makedirs(ROUTINES_DIR, exist_ok=True)
+    _d = routines_dir()
+    os.makedirs(_d, exist_ok=True)
     routines = []
     now = datetime.now(timezone.utc)
-    for fname in os.listdir(ROUTINES_DIR):
+    for fname in os.listdir(_d):
         if fname.endswith(".json"):
             try:
-                with open(os.path.join(ROUTINES_DIR, fname)) as f:
+                with open(os.path.join(_d, fname)) as f:
                     r = json.load(f)
                 if r.get("enabled", False):
                     interval = r.get("interval_minutes", 60)
@@ -119,7 +171,8 @@ def list_routines():
     return routines
 
 def delete_routine(routine_id):
-    path = os.path.join(ROUTINES_DIR, f"{routine_id}.json")
+    _d = routines_dir()
+    path = os.path.join(_d, f"{routine_id}.json")
     if os.path.exists(path):
         os.remove(path)
 
@@ -186,46 +239,65 @@ def build_memory_context() -> str:
     return "\n".join(parts)
 
 
-REDDIT_CREDS_DIR = os.path.join(_BASE, "reddit_creds")
-
 def save_reddit_credentials(user_id: str, client_id: str, client_secret: str):
-    os.makedirs(REDDIT_CREDS_DIR, exist_ok=True)
-    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
-    with open(path, "w") as f:
-        json.dump({
-            "user_id": user_id,
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "updated": datetime.now(timezone.utc).isoformat(),
-        }, f)
+    _d = reddit_creds_dir()
+    os.makedirs(_d, exist_ok=True)
+    path = os.path.join(_d, f"{user_id}.json")
+    fd, tmp = tempfile.mkstemp(dir=_d, suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({
+                "user_id": user_id,
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "updated": datetime.now(timezone.utc).isoformat(),
+            }, f)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
 
 def get_reddit_credentials(user_id: str) -> dict | None:
-    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
+    _d = reddit_creds_dir()
+    path = os.path.join(_d, f"{user_id}.json")
     if not os.path.exists(path):
         return None
     with open(path) as f:
         return json.load(f)
 
 def delete_reddit_credentials(user_id: str):
-    path = os.path.join(REDDIT_CREDS_DIR, f"{user_id}.json")
+    _d = reddit_creds_dir()
+    path = os.path.join(_d, f"{user_id}.json")
     if os.path.exists(path):
         os.remove(path)
 
 
-INDMONEY_TOKENS_DIR = os.path.join(_BASE, "indmoney_tokens")
-
 def save_indmoney_token(user_id: str, access_token: str):
-    os.makedirs(INDMONEY_TOKENS_DIR, exist_ok=True)
-    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
-    with open(path, "w") as f:
-        json.dump({
-            "user_id": user_id,
-            "access_token": access_token,
-            "updated": datetime.now(timezone.utc).isoformat(),
-        }, f)
+    _d = indmoney_tokens_dir()
+    os.makedirs(_d, exist_ok=True)
+    path = os.path.join(_d, f"{user_id}.json")
+    fd, tmp = tempfile.mkstemp(dir=_d, suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({
+                "user_id": user_id,
+                "access_token": access_token,
+                "updated": datetime.now(timezone.utc).isoformat(),
+            }, f)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
 
 def get_indmoney_token(user_id: str) -> str | None:
-    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
+    _d = indmoney_tokens_dir()
+    path = os.path.join(_d, f"{user_id}.json")
     if not os.path.exists(path):
         return None
     with open(path) as f:
@@ -233,6 +305,32 @@ def get_indmoney_token(user_id: str) -> str | None:
     return data.get("access_token")
 
 def delete_indmoney_token(user_id: str):
-    path = os.path.join(INDMONEY_TOKENS_DIR, f"{user_id}.json")
+    _d = indmoney_tokens_dir()
+    path = os.path.join(_d, f"{user_id}.json")
     if os.path.exists(path):
         os.remove(path)
+
+
+def migrate_legacy_data():
+    from auth import register_user, user_count
+    if user_count() > 0:
+        return
+    legacy_dirs = [
+        ("sessions", os.path.join(_DATA_DIR, "sessions")),
+        ("routines", os.path.join(_DATA_DIR, "routines")),
+        ("memory", os.path.join(_DATA_DIR, "memory")),
+        ("reddit_creds", os.path.join(_DATA_DIR, "reddit_creds")),
+        ("indmoney_tokens", os.path.join(_DATA_DIR, "indmoney_tokens")),
+    ]
+    admin_username = os.environ.get("PRECIZ_DEFAULT_USER", "admin")
+    admin_password = os.environ.get("PRECIZ_ADMIN_PASSWORD", "admin")
+    register_user(admin_username, admin_password)
+    has_legacy = any(os.path.isdir(d) for _, d in legacy_dirs)
+    if not has_legacy:
+        return
+    admin_dir = os.path.join(_DATA_DIR, "data", admin_username)
+    for name, src in legacy_dirs:
+        if os.path.isdir(src):
+            dst = os.path.join(admin_dir, name)
+            shutil.move(src, dst)
+    print(f"Migrated legacy data to {admin_dir}")

@@ -10,12 +10,18 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse
 from openai import OpenAI
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
+import jwt
+
+load_dotenv()
+
+from auth import register_user, authenticate_user, verify_token as verify_jwt_token, user_count
+from utils import migrate_legacy_data, current_username
 
 load_dotenv()
 
@@ -51,6 +57,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    public_paths = ["/api/health", "/api/auth/status", "/api/login", "/api/register", "/api/verify", "/docs", "/openapi.json"]
+    if any(request.url.path.startswith(p) for p in public_paths):
+        return await call_next(request)
+
+    if os.environ.get("PRECIZ_AUTH_DISABLED") == "1":
+        current_username.set("qa")
+        return await call_next(request)
+
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        return JSONResponse(status_code=401, content={"error": "Missing or invalid token"})
+
+    token = auth[7:]
+    payload = verify_jwt_token(token)
+    if payload is None:
+        return JSONResponse(status_code=401, content={"error": "Invalid or expired token"})
+
+    current_username.set(payload["username"])
+    response = await call_next(request)
+    return response
+
+
 from routers.indmoney import router as indmoney_router
 app.include_router(indmoney_router)
 from routers.upstox import router as upstox_router
@@ -80,6 +111,53 @@ class BatchDeleteRequest(BaseModel):
 class SuggestPromptRequest(BaseModel):
     model: Optional[str] = None
 
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+
+
+# ── Auth Endpoints ──────────────────────────────────────────────────────────
+
+
+@app.post("/api/login")
+async def login(req: LoginRequest):
+    result, err = authenticate_user(req.username, req.password)
+    if err:
+        return JSONResponse(status_code=401, content={"error": err})
+    return result
+
+
+@app.post("/api/register")
+async def register(req: RegisterRequest):
+    result, err = register_user(req.username, req.password)
+    if err:
+        return JSONResponse(status_code=400, content={"error": err})
+    return result
+
+
+@app.post("/api/verify")
+async def verify(req: dict):
+    token = req.get("token")
+    if not token:
+        return JSONResponse(status_code=401, content={"error": "No token"})
+    payload = verify_jwt_token(token)
+    if not payload:
+        return JSONResponse(status_code=401, content={"error": "Invalid token"})
+    return {"username": payload["username"], "role": payload.get("role", "user")}
+
+
+@app.get("/api/auth/status")
+async def auth_status():
+    disabled = os.environ.get("PRECIZ_AUTH_DISABLED") == "1"
+    return {"auth_required": not disabled, "default_username": "qa" if disabled else None}
+
+
 # ── SSE Chat Streaming ──────────────────────────────────────────────────────
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
@@ -95,6 +173,7 @@ DEBUG_IDS: set[str] = set()
 _active_sessions: set[str] = set()
 _sse_buffers: dict[str, list[str]] = {}
 _sse_done: set[str] = set()
+_shared_lock = threading.Lock()
 
 def _extract_text(msg: dict) -> str:
     if "parts" in msg:
@@ -180,9 +259,10 @@ async def chat_stream(req: ChatRequest):
     user_id = req.user_id
 
     if session_id:
-        _active_sessions.add(session_id)
-        _sse_buffers[session_id] = []
-        _sse_done.discard(session_id)
+        with _shared_lock:
+            _active_sessions.add(session_id)
+            _sse_buffers[session_id] = []
+            _sse_done.discard(session_id)
         existing = load_session(session_id)
         if not existing:
             save_session({
@@ -195,8 +275,10 @@ async def chat_stream(req: ChatRequest):
             })
 
     def _buffer_event(data: dict):
-        if session_id and session_id in _sse_buffers:
-            _sse_buffers[session_id].append(data)
+        if session_id:
+            with _shared_lock:
+                if session_id in _sse_buffers:
+                    _sse_buffers[session_id].append(data)
 
     def _sse(data: dict) -> dict:
         _buffer_event(data)
@@ -261,15 +343,22 @@ async def chat_stream(req: ChatRequest):
                         "updated": datetime.now(timezone.utc).isoformat(),
                     })
                     try:
-                        from utils import update_memory_from_session
+                        from utils import analyze_session_for_routine, update_memory_from_session
                         update_memory_from_session({
                             "id": session_id,
                             "messages": all_msgs,
                         })
+                        routine_suggestion = analyze_session_for_routine({
+                            "id": session_id,
+                            "messages": all_msgs,
+                        })
+                        if routine_suggestion.get("qualifies"):
+                            print(f"[SAVE] session {session_id} qualifies for routine suggestion")
                     except Exception:
                         pass
-                _active_sessions.discard(session_id)
-                _sse_done.add(session_id)
+                with _shared_lock:
+                    _active_sessions.discard(session_id)
+                    _sse_done.add(session_id)
 
         thread = threading.Thread(target=_run_agent, daemon=True)
         thread.start()
@@ -332,24 +421,29 @@ async def chat_stream(req: ChatRequest):
 
 @app.get("/api/chat/stream/{session_id}")
 async def stream_session(session_id: str):
-    if session_id not in _sse_buffers and session_id not in _sse_done:
+    with _shared_lock:
+        found = session_id in _sse_buffers or session_id in _sse_done
+    if not found:
         raise HTTPException(404, "Session not found or not running")
 
     async def replay():
         idx = 0
-        buf = _sse_buffers.get(session_id)
+        with _shared_lock:
+            buf = _sse_buffers.get(session_id)
         try:
             while True:
                 current_len = len(buf) if buf else 0
                 while idx < current_len:
                     yield {"data": json.dumps(buf[idx])}
                     idx += 1
-                if session_id in _sse_done:
-                    break
+                with _shared_lock:
+                    if session_id in _sse_done:
+                        break
                 await asyncio.sleep(0.3)
         finally:
-            _sse_buffers.pop(session_id, None)
-            _sse_done.discard(session_id)
+            with _shared_lock:
+                _sse_buffers.pop(session_id, None)
+                _sse_done.discard(session_id)
 
     return EventSourceResponse(replay())
 
@@ -369,7 +463,9 @@ async def list_models(force: bool = False):
 async def list_sessions_api():
     sessions = await asyncio.to_thread(list_sessions)
     for s in sessions:
-        if s["id"] in _active_sessions:
+        with _shared_lock:
+            is_active = s["id"] in _active_sessions
+        if is_active:
             s["status"] = "running"
         else:
             full = await asyncio.to_thread(load_session, s["id"])
@@ -663,6 +759,7 @@ def _run_routine_agent(routine: dict, model: str) -> tuple[str, str]:
         "id": session_id,
         "title": f"Routine: {routine.get('name', '')}",
         "model": model,
+        "status": "error" if final_text.startswith("Error:") else "completed",
         "created": datetime.now(timezone.utc).isoformat(),
         "updated": datetime.now(timezone.utc).isoformat(),
         "messages": flat,
@@ -679,7 +776,8 @@ async def _scheduler_loop():
     while True:
         try:
             now = datetime.now(timezone.utc)
-            for r in list_routines():
+            routines = await asyncio.to_thread(list_routines)
+            for r in routines:
                 rid = r["id"]
                 if not r.get("enabled") or not r.get("next_run"):
                     _pending_ids.discard(rid)
@@ -701,10 +799,11 @@ async def _worker_loop():
         r = await _routine_queue.get()
         rid = r["id"]
         try:
-            model = load_memory().get("last_model", DEFAULT_MODEL)
+            mem = await asyncio.to_thread(load_memory)
+            model = mem.get("last_model", DEFAULT_MODEL)
             loop = asyncio.get_event_loop()
             final_text, session_id = await loop.run_in_executor(None, _run_routine_agent, r, model)
-            fresh = load_routine(rid) or r
+            fresh = await asyncio.to_thread(load_routine, rid) or r
             now_iso = datetime.now(timezone.utc).isoformat()
             interval = fresh.get("interval_minutes", 60)
             fresh.setdefault("results", []).append({
@@ -712,7 +811,7 @@ async def _worker_loop():
             })
             fresh["last_run"] = now_iso
             fresh["next_run"] = (datetime.now(timezone.utc) + timedelta(minutes=interval)).isoformat()
-            save_routine(fresh)
+            await asyncio.to_thread(save_routine, fresh)
             _pending_ids.discard(rid)
             logger.info("Scheduler: completed routine %s (%s) session=%s", rid, fresh.get("name"), session_id)
         except Exception as e:
@@ -721,6 +820,7 @@ async def _worker_loop():
 
 @app.on_event("startup")
 async def _start_scheduler():
+    migrate_legacy_data()
     global _scheduler_task
     _scheduler_task = asyncio.create_task(_scheduler_loop())
     asyncio.create_task(_worker_loop())

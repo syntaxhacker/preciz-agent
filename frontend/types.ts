@@ -59,3 +59,8 @@ export const TOOL_EMOJI: Record<string, string> = {
   reddit_urls: "🔗", web_search: "🔍", fetch_article: "📄",
   fetch_articles: "📄", generate_report: "📋", fact_check: "✅",
 };
+
+export interface User {
+  username: string;
+  role: "admin" | "user";
+}
