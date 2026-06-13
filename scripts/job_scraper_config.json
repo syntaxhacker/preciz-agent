@@ -1,0 +1,23 @@
+{
+  "searches": [
+    {
+      "keyword": "ReactJS",
+      "location": "India",
+      "description": "React.js developer jobs"
+    },
+    {
+      "keyword": "Technical Lead",
+      "location": "India",
+      "description": "Technical lead / tech lead positions"
+    },
+    {
+      "keyword": "Frontend Developer",
+      "location": "India",
+      "description": "Frontend / UI developer roles"
+    }
+  ],
+  "output_dir": "output/jobs",
+  "max_pages": 3,
+  "scroll_delay_sec": 2,
+  "headless": false
+}

@@ -102,6 +102,26 @@ TOOL_DEFINITIONS = [
         ),
     },
     {
+        "name": "linkedin_jobs",
+        "format": "`<tool=linkedin_jobs>keyword1, keyword2</tool>`",
+        "examples": [
+            "`<tool=linkedin_jobs>ReactJS</tool>`",
+            "`<tool=linkedin_jobs>Frontend Developer, Technical Lead</tool>`",
+            "`<tool=linkedin_jobs>ReactJS, Frontend Developer, Technical Lead</tool>`",
+        ],
+        "rules": (
+            "Scrape LinkedIn job listings for one or more search keywords. "
+            "Separate multiple keywords with commas. "
+            "Returns up to 25 jobs per keyword with title, company, location, "
+            "posted time, applicant count, description snippet, and URL. "
+            "CRITICAL: Only call this tool when the user explicitly provides "
+            "search keywords or a role to look up. If the user just asks "
+            "\"can you use LinkedIn?\" or similar vague questions without "
+            "specifying what to search, DO NOT call the tool. Instead, ask "
+            "them what role or keywords they'd like you to search for."
+        ),
+    },
+    {
         "name": "bash",
         "format": "`<tool=bash>date/time command</tool>`",
         "examples": [
