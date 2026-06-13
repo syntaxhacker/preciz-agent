@@ -175,11 +175,19 @@ def _load_browser_cookies(domain: str):
     """Return cookies as Playwright-compatible list of dicts."""
     raw = _chrome_cookies(domain)
     if raw:
-        return [
-            {"name": c.get("name", ""), "value": c.get("value", ""),
-             "domain": c.get("domain", domain), "path": c.get("path", "/")}
-            for c in raw
-        ]
+        cookies = []
+        for c in raw:
+            cookie = {
+                "name": c.get("name", ""),
+                "value": c.get("value", ""),
+                "domain": c.get("domain", domain),
+                "path": c.get("path", "/"),
+            }
+            cookie_domain = cookie["domain"].lstrip('.')
+            cookie_path = cookie["path"]
+            cookie["url"] = f"https://{cookie_domain}{cookie_path}"
+            cookies.append(cookie)
+        return cookies
     return None
 
 
@@ -189,6 +197,8 @@ def _extract_playwright(url: str, timeout: int = 15):
     except ImportError:
         return None, "playwright not installed"
 
+    browser = None
+    ctx = None
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(
@@ -216,7 +226,6 @@ def _extract_playwright(url: str, timeout: int = 15):
             texts = [el.inner_text().strip() for el in paragraphs if len(el.inner_text().strip()) > 50]
             content = "\n\n".join(texts) if texts else (page.inner_text("body") or "")
 
-            browser.close()
             return {
                 "id": _generate_id(url),
                 "url": url,
@@ -227,6 +236,11 @@ def _extract_playwright(url: str, timeout: int = 15):
             }, None
     except Exception as e:
         return None, f"Playwright failed: {e}"
+    finally:
+        if ctx:
+            ctx.close()
+        if browser:
+            browser.close()
 
 
 # ── Public API ────────────────────────────────────────────────────────

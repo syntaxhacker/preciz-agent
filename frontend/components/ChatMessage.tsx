@@ -286,6 +286,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
   if (prev.msg.id !== next.msg.id) return false;
   if (prev.isLoading !== next.isLoading) return false;
   if (prev.isEditing !== next.isEditing) return false;
+  if (prev.msg.parts !== next.msg.parts) return false;
   // For the actively streaming message, check if text actually changed
   if (prev.isLoading) {
     return textContent(prev.msg) === textContent(next.msg);

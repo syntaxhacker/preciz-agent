@@ -184,12 +184,19 @@ test.describe("Real Session Persistence", () => {
     const saveRes = await apiPost("/api/sessions/save", session);
     expect(saveRes.ok).toBeTruthy();
 
+    // Verify session is accessible via API
+    const fetchRes = await apiGet(`/api/sessions/${session.id}`);
+    expect(fetchRes.ok).toBeTruthy();
+    const fetchData = await fetchRes.json();
+    expect(fetchData.messages.length).toBe(2);
+
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.waitForSelector("textarea", { timeout: 15000 });
 
     const sessionBtn = page.locator("button", { hasText: session.title }).first();
     await expect(sessionBtn).toBeVisible({ timeout: 10000 });
     await sessionBtn.click();
+    await page.waitForTimeout(2000);
 
     await expect(
       page.locator("text=Hello from sidebar test")

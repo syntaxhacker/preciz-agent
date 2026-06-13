@@ -18,6 +18,7 @@ function fmtInterval(minutes: number): string {
 
 function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
+  if (isNaN(diff)) return 'just now';
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins}m ago`;
@@ -119,13 +120,17 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
   };
 
   const handleSaveEdit = async (id: string) => {
-    await updateRoutine(id, {
-      name: editName.trim(),
-      prompt: editPrompt.trim(),
-      interval_minutes: editInterval,
-    });
-    setEditingId(null);
-    load();
+    try {
+      await updateRoutine(id, {
+        name: editName.trim(),
+        prompt: editPrompt.trim(),
+        interval_minutes: editInterval,
+      });
+      setEditingId(null);
+      load();
+    } catch (e) {
+      console.error('Failed to save routine:', e);
+    }
   };
 
   const handleToggle = async (id: string) => {
@@ -148,7 +153,9 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
       try {
         await runRoutine(id);
         load();
-      } catch {}
+      } catch (e) {
+        console.error('Failed to run routine:', e);
+      }
       setRunning(null);
     }
     setMenuId(null);
@@ -215,7 +222,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
     a.href = url;
     a.download = `${r.name.replace(/[^a-zA-Z0-9]/g, "_")}.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setMenuId(null);
   };
 
@@ -541,7 +548,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
               }}>
                 {r.results.slice(-5).reverse().map((res, i) => (
                   <div
-                    key={i}
+                    key={res.session_id || res.ran_at || i}
                     style={{
                       display: "flex", alignItems: "center", gap: "0.35rem",
                       padding: "0.2rem 0", fontSize: "0.72rem", color: "var(--muted-foreground)",

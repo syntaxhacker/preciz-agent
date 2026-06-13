@@ -1,6 +1,6 @@
 import os
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 SEARXNG_URL = os.getenv("SEARXNG_URL", "http://localhost:4000")
@@ -54,10 +54,13 @@ def search_news(query, limit=10, searxng_url=None):
 
 def _parse_date(date_str):
     if not date_str:
-        return datetime.now().timestamp()
+        return datetime.now(timezone.utc).timestamp()
     for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
-            return datetime.strptime(date_str.rstrip("Z"), fmt).timestamp()
+            dt = datetime.strptime(date_str, fmt)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
         except ValueError:
             continue
-    return datetime.now().timestamp()
+    return datetime.now(timezone.utc).timestamp()

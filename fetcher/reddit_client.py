@@ -80,14 +80,14 @@ def fetch_top_comments(post_id, limit=10, reply_limit=5, user_id=None):
             "replies": [],
         }
         if hasattr(comment, "replies"):
-            for reply in comment.replies[:reply_limit]:
-                if hasattr(reply, "body"):
-                    comment_data["replies"].append({
-                        "id": reply.id,
-                        "body": reply.body[:2000] if reply.body else "",
-                        "score": reply.score,
-                        "author": str(reply.author) if reply.author else "[deleted]",
-                    })
+            actual_replies = [r for r in comment.replies if hasattr(r, 'body')][:reply_limit]
+            for reply in actual_replies:
+                comment_data["replies"].append({
+                    "id": reply.id,
+                    "body": reply.body[:2000] if reply.body else "",
+                    "score": reply.score,
+                    "author": str(reply.author) if reply.author else "[deleted]",
+                })
         comments.append(comment_data)
     return comments
 
