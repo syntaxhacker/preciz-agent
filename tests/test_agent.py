@@ -7,15 +7,15 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
-def _mock_round(reply: str, chunks: list):
+def _mock_round(reply: str, chunks: list, preamble_suppressed: bool = False):
     """Return a mock generator for _stream_agent_round that yields
-    the full reply as a StreamChunk and returns (reply, chunks)."""
+    the full reply as a StreamChunk and returns (reply, chunks, preamble_suppressed)."""
     from summarizer.llm_client import StreamChunk
     def _fn(*_a, **_kw):
         def _gen():
             if not reply.startswith("<") and not _is_pure_tool(reply):
                 yield StreamChunk(reply)
-            return reply, chunks
+            return reply, chunks, preamble_suppressed
         return _gen()
     return _fn
 
@@ -38,42 +38,42 @@ class TestExecuteToolDispatch:
     def test_reddit_top(self, mock_fetch):
         mock_fetch.return_value = [{"title": "Post1", "author": "user1", "score": 100, "num_comments": 10, "selftext": "text", "comments": [], "permalink": "https://reddit.com/x"}]
         result = execute_tool("reddit_top", "wallstreetbets:7d")
-        mock_fetch.assert_called_once_with("wallstreetbets", "7d", post_limit=20, comment_limit=30, listing="top")
+        mock_fetch.assert_called_once_with("wallstreetbets", "7d", post_limit=20, comment_limit=30, listing="top", user_id=None)
         assert "Post1" in result
 
     @patch("fetcher.reddit_client.fetch_posts_with_comments")
     def test_reddit_top_with_listing(self, mock_fetch):
         mock_fetch.return_value = [{"title": "New Post", "author": "user1", "score": 5, "num_comments": 2, "selftext": "fresh", "comments": [], "permalink": "https://reddit.com/x"}]
         result = execute_tool("reddit_top", "wallstreetbets:7d:new")
-        mock_fetch.assert_called_once_with("wallstreetbets", "7d", post_limit=20, comment_limit=30, listing="new")
+        mock_fetch.assert_called_once_with("wallstreetbets", "7d", post_limit=20, comment_limit=30, listing="new", user_id=None)
         assert "New Post" in result
 
     @patch("fetcher.reddit_client.search_posts")
     def test_reddit_search(self, mock_search):
         mock_search.return_value = [{"title": "DD Post", "author": "user2", "score": 50, "num_comments": 5, "selftext": "dd text", "comments": [], "permalink": "https://reddit.com/x"}]
         result = execute_tool("reddit_search", "wallstreetbets:GME DD")
-        mock_search.assert_called_once_with("wallstreetbets", "GME DD", "7d", limit=20, comment_limit=30)
+        mock_search.assert_called_once_with("wallstreetbets", "GME DD", "7d", limit=20, comment_limit=30, user_id=None)
         assert "DD Post" in result
 
     @patch("fetcher.reddit_client.search_all_reddit")
     def test_reddit_search_global(self, mock_global):
         mock_global.return_value = [{"title": "Global Post", "author": "u4", "score": 100, "num_comments": 8, "selftext": "global text", "comments": [], "permalink": "https://reddit.com/x", "subreddit_name": "stocks"}]
         result = execute_tool("reddit_search", ":Rajesh Exports scam")
-        mock_global.assert_called_once_with("Rajesh Exports scam", "7d", limit=20, comment_limit=30)
+        mock_global.assert_called_once_with("Rajesh Exports scam", "7d", limit=20, comment_limit=30, user_id=None)
         assert "Global Post" in result
 
     @patch("fetcher.reddit_client.fetch_multi_subreddit")
     def test_multi_reddit(self, mock_multi):
         mock_multi.return_value = [{"title": "Multi1", "author": "u1", "score": 80, "num_comments": 8, "selftext": "", "comments": [], "permalink": "https://reddit.com/x", "subreddit_name": "wsb"}]
         result = execute_tool("multi_reddit", "wsb,stocks:7d")
-        mock_multi.assert_called_once_with("wsb,stocks", "7d", post_limit=10, comment_limit=20, listing="top")
+        mock_multi.assert_called_once_with("wsb,stocks", "7d", post_limit=10, comment_limit=20, listing="top", user_id=None)
         assert "Multi1" in result
 
     @patch("fetcher.reddit_client.fetch_multi_subreddit")
     def test_multi_reddit_with_listing(self, mock_multi):
         mock_multi.return_value = [{"title": "New Multi", "author": "u1", "score": 3, "num_comments": 1, "selftext": "", "comments": [], "permalink": "https://reddit.com/x", "subreddit_name": "wsb"}]
         result = execute_tool("multi_reddit", "wsb,stocks:7d:new")
-        mock_multi.assert_called_once_with("wsb,stocks", "7d", post_limit=10, comment_limit=20, listing="new")
+        mock_multi.assert_called_once_with("wsb,stocks", "7d", post_limit=10, comment_limit=20, listing="new", user_id=None)
         assert "New Multi" in result
 
     @patch("fetcher.reddit_client.fetch_posts_by_urls")
@@ -190,8 +190,8 @@ class TestAgentChat:
                 events = list(agent_chat([{"role": "user", "content": "search"}], model="test/model", max_rounds=3))
                 tool_events = [e for e in events if isinstance(e, ToolEvent)]
                 final_events = [e for e in events if isinstance(e, FinalResponse)]
-                # 1 from first loop iteration + 1 from post-loop = 2 (duplicates are skipped)
-                assert len(tool_events) == 2
+                # 1 unique tool execution (duplicates are skipped in both main + post-loop)
+                assert len(tool_events) == 1
                 assert len(final_events) == 1
 
     def test_tool_error_handled(self):

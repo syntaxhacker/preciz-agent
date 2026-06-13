@@ -12,14 +12,14 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
-def _mock_round(reply: str, chunks: list):
+def _mock_round(reply: str, chunks: list, preamble_suppressed: bool = False):
     """Return a mock generator for _stream_agent_round."""
     def _fn(*_a, **_kw):
         def _gen():
             if reply and not reply.startswith("<"):
                 from summarizer.llm_client import StreamChunk
                 yield StreamChunk(reply)
-            return reply, chunks
+            return reply, chunks, preamble_suppressed
         return _gen()
     return _fn
 
@@ -216,8 +216,8 @@ class TestAgentChat:
             with patch("summarizer.llm_client.execute_tool", return_value="results"):
                 events = list(agent_chat([], model="test/model", max_rounds=3))
                 tool_events = [e for e in events if isinstance(e, ToolEvent)]
-                # 1 from first loop iteration + 1 from post-loop = 2 (duplicates are skipped)
-                assert len(tool_events) == 2
+                # 1 unique tool execution (duplicates are skipped in both main + post-loop)
+                assert len(tool_events) == 1
 
 
 # ── Test 3: Fact Check ───────────────────────────────────────────────
