@@ -120,44 +120,48 @@ def _stream_agent_round(messages, model, max_tokens):
     """Run one LLM round with progressive streaming.
     
     Yields StreamChunk for each text chunk as it arrives from the API.
-    If the response is a pure tool call (<tool=...>), no chunks are yielded
-    (avoids leaking internal tool tags to the frontend).
-    For mixed text+tool responses, tool tags are stripped from the streamed text.
+    Buffers initial text to detect tool call markers ANYWHERE in the response.
+    If a tool call is detected (<tool=, <longcat_tool_call>, <|tool|>),
+    preamble text before the marker is discarded — no text is yielded.
+    For pure text responses, buffered text is yielded incrementally once
+    we're confident no tool call follows.
     
     After exhaustion, StopIteration.value = (full_text, all_chunks_list).
     """
     chunks = []
-    is_tool = None
     last_yielded = 0
     has_tool_chars = False
+    suppress_output = False
+    TOOL_MARKERS = ("<tool=", "<longcat_tool_call>", "<|tool|>")
+    BUFFER_LIMIT = 500
+
     for chunk in _call_llm_stream(messages, model, max_tokens):
         chunks.append(chunk)
         if not has_tool_chars and "<" in chunk:
             has_tool_chars = True
-        if is_tool is None:
-            acc = "".join(chunks)
-            stripped = acc.lstrip()
-            if stripped.startswith("<"):
-                if "<tool" in acc or "<longcat" in acc:
-                    is_tool = True
-                elif len(acc) > 20:
-                    is_tool = False
-            elif len(acc) > 5:
-                is_tool = False
-        if not is_tool:
-            acc = "".join(chunks)
-            # Only run expensive regex stripping if the text ever contained '<'
-            if has_tool_chars:
-                clean = _strip_tool_tags(acc)
-            else:
-                clean = acc.strip()
-            safe_end = max(len(clean), last_yielded)
-            if safe_end > last_yielded:
-                yield StreamChunk(clean[last_yielded:safe_end])
-                last_yielded = safe_end
-        # Yield GIL so the main event loop can process HTTP requests
+        acc = "".join(chunks)
+
+        if not suppress_output:
+            # Check if any tool marker appears ANYWHERE in accumulated text
+            if has_tool_chars and any(m in acc for m in TOOL_MARKERS):
+                suppress_output = True
+            elif len(acc) >= BUFFER_LIMIT:
+                # No tool marker found within the buffer — flush as normal text
+                clean = _strip_tool_tags(acc) if has_tool_chars else acc.strip()
+                safe_end = max(len(clean), last_yielded)
+                if safe_end > last_yielded:
+                    yield StreamChunk(clean[last_yielded:safe_end])
+                    last_yielded = safe_end
+
         time.sleep(0)
-    return ("".join(chunks), chunks)
+
+    full_text = "".join(chunks)
+    if not suppress_output:
+        # Normal text response (may be shorter than BUFFER_LIMIT)
+        clean = _strip_tool_tags(full_text) if has_tool_chars else full_text.strip()
+        if clean and len(clean) > last_yielded:
+            yield StreamChunk(clean[last_yielded:])
+    return (full_text, chunks, suppress_output)
 
 
 def _call_llm_json(messages, model):
@@ -181,11 +185,19 @@ def _call_llm_json(messages, model):
                     continue
                 raise RuntimeError("Model returned null content")
             return json.loads(content)
+        except json.JSONDecodeError:
+            if attempt < _MAX_RETRIES - 1:
+                time.sleep(2 ** attempt)
+                continue
+            try:
+                content = _call_llm(messages, model, max_tokens=8000)
+                return json.loads(content)
+            except Exception:
+                return {"summaries": []}
         except Exception:
             if attempt < _MAX_RETRIES - 1:
                 time.sleep(2 ** attempt)
                 continue
-            # Fallback: try without response_format
             try:
                 content = _call_llm(messages, model, max_tokens=8000)
                 return json.loads(content)
@@ -307,6 +319,19 @@ def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) ->
 
     elif tool_name == "fact_check":
         return _execute_fact_check(tool_input)
+
+    elif tool_name == "linkedin_jobs":
+        from fetcher.linkedin_jobs import (
+            scrape_linkedin_jobs,
+            format_jobs_for_llm,
+        )
+        jobs = scrape_linkedin_jobs(
+            tool_input,
+            location="India",
+            max_pages=1,
+            headless=True,
+        )
+        return format_jobs_for_llm(jobs)
 
     elif tool_name == "bash":
         return _execute_bash(tool_input)
@@ -574,16 +599,21 @@ def _execute_bash(command: str) -> str:
     if not any(cmd_name.startswith(prefix) for prefix in allowed_prefixes):
         return f"Error: Command '{cmd_name}' is not allowed. Only date/time commands are permitted: {', '.join(allowed_prefixes)}"
 
-    # Additional safety: block dangerous flags
+    # Additional safety: block dangerous flags and characters
     dangerous_flags = ["-rf", "--recursive", "-rm", "|", "&&", "||", ";", ">", "<", ">>"]
     for flag in dangerous_flags:
         if flag in command:
             return f"Error: Dangerous pattern '{flag}' detected in command."
 
+    dangerous_chars = ["`", "$(", "${", "\n", "\r"]
+    for ch in dangerous_chars:
+        if ch in command:
+            return f"Error: Dangerous character pattern '{ch}' detected in command."
+
     try:
         result = subprocess.run(
-            command,
-            shell=True,
+            parts,
+            shell=False,
             capture_output=True,
             text=True,
             timeout=10,
@@ -630,9 +660,10 @@ def _format_tool_results(results, kind):
             selftext = r.get("selftext", "")
             if len(selftext) > FORMAT_SELFTEXT_CAP:
                 selftext = selftext[:FORMAT_SELFTEXT_CAP] + "..."
-            sub_tag = f" r/{r['subreddit_name']}" if r.get("subreddit_name") else ""
+            sub_tag = f" r/{r.get('subreddit_name', '')}" if r.get("subreddit_name") else ""
             permalink = r.get("permalink", "")
-            link_title = f"[{r['title']}]({permalink})" if permalink else r['title']
+            title = r.get("title", "Untitled")
+            link_title = f"[{title}]({permalink})" if permalink else title
             lines.append(
                 f"- **{link_title}** (u/{r.get('author','?')}, {r.get('score',0)} pts, {r.get('num_comments',0)} comments, {_fmt_date(r)}{sub_tag})\n"
                 f"  {selftext}{comments_preview}"
@@ -643,7 +674,7 @@ def _format_tool_results(results, kind):
             if len(selftext) > FORMAT_SELFTEXT_CAP:
                 selftext = selftext[:FORMAT_SELFTEXT_CAP] + "..."
             lines.append(
-                f"- **[{r['title']}]({url})** ({r.get('author','?')}, {_fmt_date(r)})\n"
+                f"- **[{r.get('title', 'Untitled')}]({url})** ({r.get('author','?')}, {_fmt_date(r)})\n"
                 f"  {selftext}"
             )
     text = "\n\n".join(lines) or "No results."
@@ -691,7 +722,7 @@ def _execute_fact_check(claim):
     search_results = search_news(claim, limit=FETCH_WEB_LIMIT)
     context_lines = []
     for p in search_results:
-        context_lines.append(f"- [{p['title']}]({p.get('permalink', p.get('url', ''))})")
+        context_lines.append(f"- [{p.get('title', 'Untitled')}]({p.get('permalink', p.get('url', ''))})")
         context_lines.append(f"  {p.get('selftext', '')[:1000]}")
     context = "\n".join(context_lines) or "No search results found."
     user = f"## Claim to Check\n{claim}\n\n## Web Search Results\n{context}"
@@ -717,13 +748,28 @@ def _parse_tool_calls(reply):
     if nemotron:
         return [(name.strip(), inp.strip()) for name, inp in nemotron]
 
-    # Format 3: <longcat_tool_call>... (owl-alpha format)
-    longcat = re.search(r"<longcat_tool_call>(.*?)</longcat_tool_call>", reply, re.DOTALL)
+    # Format 3: unclosed <tool=name>... (missing </tool>)
+    unclosed = re.findall(r"<tool=(\w+)>\s*(.*?)\s*$", reply, re.DOTALL)
+    if unclosed:
+        return [(name, inp.strip()) for name, inp in unclosed if inp.strip()]
+
+    # Format 4: <longcat_tool_call>... (owl-alpha format)
+    longcat = re.search(r"<longcat_tool_call>(.*?)(?:</longcat_tool_call>|$)", reply, re.DOTALL)
     if longcat:
         content = longcat.group(1)
-        # Extract tool name
-        name_match = re.search(r"name</longcat_arg_key>(\w+)</longcat_arg_value>", content)
+        # Extract tool name — the value is wrapped in <longcat_arg_value> tags
+        name_match = re.search(
+            r"<longcat_arg_key>name</longcat_arg_key>\s*<longcat_arg_value>(\w+)</longcat_arg_value>",
+            content,
+        )
         if not name_match:
+            # Fallback: try reading the tool name from raw content
+            fallback = re.match(r"\s*(\w+)>\s*(.*)", content, re.DOTALL)
+            if fallback and fallback.group(1) != "name":
+                raw_text = fallback.group(2).strip()
+                raw_text = re.sub(r"<[^>]+>", "", raw_text).strip()
+                raw_text = re.sub(r"\s+handle$", "", raw_text).strip()
+                return [(fallback.group(1), raw_text)]
             return []
         raw_name = name_match.group(1)
         # Map longcat names to our tool names
@@ -736,11 +782,12 @@ def _parse_tool_calls(reply):
             "fact_check": "fact_check",
             "multi_reddit": "multi_reddit",
             "reddit_urls": "reddit_urls",
+            "linkedin_jobs": "linkedin_jobs",
         }
         tool_name = name_map.get(raw_name, raw_name)
-        # Extract arguments
+        # Extract arguments — values are wrapped in <longcat_arg_value> tags
         args = re.findall(
-            r"<longcat_arg_key>(\w+)</longcat_arg_key>\s*(.*?)</longcat_arg_value>",
+            r"<longcat_arg_key>(\w+)</longcat_arg_key>\s*<longcat_arg_value>(.*?)</longcat_arg_value>",
             content, re.DOTALL,
         )
         arg_dict = {k: v.strip() for k, v in args}
@@ -755,6 +802,9 @@ def _parse_tool_calls(reply):
             return [(tool_name, f"{sub}:{q}")]
         elif tool_name in ("web_search", "fetch_article", "fact_check"):
             return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
+        elif tool_name == "linkedin_jobs":
+            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
+            return [(tool_name, q)]
         elif tool_name == "generate_report":
             return [(tool_name, json.dumps(arg_dict))]
         else:
@@ -765,8 +815,8 @@ def _parse_tool_calls(reply):
 
 def _strip_tool_tags(text):
     """Remove any tool call tags and fake tool result sections from text."""
-    text = re.sub(r"<tool=\w+>.*?(?:</tool>|<\|end\|>|$)", "", text, flags=re.DOTALL)
-    text = re.sub(r"<\|tool\|>.*?(?:<\|end\|>|$)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<tool=\w+>.*(?:</tool>|<\|end\|>)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<\|tool\|>.*(?:<\|end\|>)", "", text, flags=re.DOTALL)
     text = re.sub(r"<\|end\|>", "", text, flags=re.DOTALL)
     text = re.sub(r"<longcat_tool_call>.*?(?:</longcat_tool_call>|$)", "", text, flags=re.DOTALL)
     text = re.sub(r"## Tool Result \(.*?\).*?(?=\n#|\n\*\*|\Z)", "", text, flags=re.DOTALL)
@@ -877,9 +927,12 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
     same_tool_streak = 0
     last_tool = None
 
+    preamble_flagged = False
+
     for _ in range(max_rounds):
         try:
-            reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+            reply, reply_chunks, preamble_suppressed = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+            preamble_flagged = preamble_suppressed
         except RateLimitError:
             yield FinalResponse("❌ **Rate limited** — this model is temporarily overloaded. Try a different model or retry later.")
             return
@@ -954,24 +1007,32 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
         for name, inp in new_calls:
             result_text = results[(name, inp)]
             llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
-            llm_msgs.append({
-                "role": "user",
-                "content": f"## Tool Result ({name})\n{result_text}\n\nContinue your response."
-            })
+            msg = f"## Tool Result ({name})\n{result_text}\n\nContinue your response."
+            if preamble_flagged:
+                msg += "\n\nCORRECTIVE NOTE: You included introductory text before the tool call. In future responses, output ONLY the tool tag — no words before or after."
+                preamble_flagged = False  # flag consumed
+            llm_msgs.append({"role": "user", "content": msg})
 
         # Yield GIL after tool execution so main event loop can process HTTP requests
         time.sleep(0)
 
-    try:
-        reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
-    except Exception as e:
-        yield FinalResponse(f"❌ **LLM error**: {e}")
-        return
-    tool_calls = _parse_tool_calls(reply)
-    if tool_calls:
+    for _ in range(2):
+        try:
+            reply, reply_chunks, _ = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
+        except Exception as e:
+            yield FinalResponse(f"❌ **LLM error**: {e}")
+            return
+        tool_calls = _parse_tool_calls(reply)
+        if not tool_calls:
+            break
+        # Deduplicate against already-seen tools
+        new_calls = [(n, i) for n, i in tool_calls if (n, i) not in seen_tools]
+        if not new_calls:
+            break
+        seen_tools.update(new_calls)
         results = {}
-        with ThreadPoolExecutor(max_workers=min(len(tool_calls), 5)) as pool:
-            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in tool_calls}
+        with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
+            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in new_calls}
             for future in as_completed(futures):
                 name, inp = futures[future]
                 try:
@@ -979,22 +1040,15 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
                 except Exception as e:
                     result_text = f"Tool error: {e}"
                 results[(name, inp)] = result_text
+                yield ToolEvent(name, inp, result_text)
 
-        for name, inp in tool_calls:
+        for name, inp in new_calls:
             result_text = results[(name, inp)]
             llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
             llm_msgs.append({
                 "role": "user",
                 "content": f"## Tool Result ({name})\n{result_text}\n\nYou MUST now respond to the user in natural language. Do NOT call any more tools."
             })
-        try:
-            reply, reply_chunks = yield from _stream_agent_round(llm_msgs, model=model, max_tokens=AGENT_MAX_TOKENS)
-        except Exception as e:
-            yield FinalResponse(f"❌ **LLM error**: {e}")
-            return
-        clean = _strip_tool_tags(reply)
-        yield FinalResponse(clean if clean else reply)
-        return
     clean = _strip_tool_tags(reply)
     yield FinalResponse(clean if clean else reply)
 
@@ -1033,7 +1087,7 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
             if isinstance(published, (int, float)):
                 from datetime import datetime
                 published = datetime.fromtimestamp(published).strftime("%Y-%m-%d")
-            post_block = f"""### {i}. {p['title']}
+            post_block = f"""### {i}. {p.get('title', 'Untitled')}
 **Source:** {p.get('author', 'news')} | **Published:** {published} | **Quality:** {badge}
 **URL:** {p.get('permalink', 'N/A')}
 
@@ -1049,8 +1103,8 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
                     f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
                 )
             comments_text = "\n".join(comments_lines) or "No comments available."
-            post_block = f"""### Post {i}: {p['title']}
-**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}{sub_tag}
+            post_block = f"""### Post {i}: {p.get('title', 'Untitled')}
+**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p.get('score', 0)} | **Comments:** {p.get('num_comments', 0)}{sub_tag}
 **URL:** {p.get('permalink', 'N/A')}
 
 **Content:**
@@ -1089,6 +1143,16 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
     batch_size = strategy["batch_size"]
     all_summaries = []
 
+    if mode in ("search", "urls") and query:
+        header = f"🔍 '{query}' in r/{subreddit}"
+    elif mode == "webnews" and query:
+        header = f"🌐 Web News: {query}"
+    elif mode == "multi":
+        names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
+        header = "📊 " + " + ".join(f"r/{n}" for n in names)
+    else:
+        header = f"r/{subreddit}"
+
     for start in range(0, len(posts), batch_size):
         batch = posts[start:start + batch_size]
         post_blocks = _format_post_blocks(batch, mode=mode, subreddit=subreddit)
@@ -1106,16 +1170,6 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
         all_summaries.extend(result.get("summaries", []))
 
     all_summaries_text = json.dumps(all_summaries, indent=2)
-
-    if mode in ("search", "urls") and query:
-        header = f"🔍 '{query}' in r/{subreddit}"
-    elif mode == "webnews" and query:
-        header = f"🌐 Web News: {query}"
-    elif mode == "multi":
-        names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
-        header = "📊 " + " + ".join(f"r/{n}" for n in names)
-    else:
-        header = f"r/{subreddit}"
 
     synthesis_sys, synthesis_user_template = BATCH_SYNTHESIS_PROMPTS.get(mode, BATCH_SYNTHESIS_PROMPTS["default"])
     synthesis_user = synthesis_user_template.format(
@@ -1144,7 +1198,7 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
             if isinstance(published, (int, float)):
                 from datetime import datetime
                 published = datetime.fromtimestamp(published).strftime("%Y-%m-%d")
-            blocks.append(f"""### {i}. {p['title']}
+            blocks.append(f"""### {i}. {p.get('title', 'Untitled')}
 **Source:** {p.get('author', 'news')} | **Published:** {published} | **Quality:** {badge}
 **URL:** {p.get('permalink', 'N/A')}
 
@@ -1167,8 +1221,8 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
                         f"  ↳ u/{reply.get('author', '[deleted]')} (+{reply.get('score', 0)}): {reply_body}"
                     )
             comments_text = "\n".join(comments_lines) or "No comments available."
-            blocks.append(f"""### Post {i}: {p['title']}
-**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p['score']} | **Comments:** {p['num_comments']}{sub_tag}
+            blocks.append(f"""### Post {i}: {p.get('title', 'Untitled')}
+**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p.get('score', 0)} | **Comments:** {p.get('num_comments', 0)}{sub_tag}
 **URL:** {p.get('permalink', 'N/A')}
 
 **Content:**
