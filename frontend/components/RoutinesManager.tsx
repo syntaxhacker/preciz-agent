@@ -472,67 +472,6 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
               </div>
             </div>
 
-            {/* Editing inline form */}
-            {editingId === r.id && (
-              <div style={{
-                display: "flex", gap: "0.4rem", alignItems: "flex-start",
-                padding: "0.6rem 0 0.6rem 2rem", borderBottom: "1px solid var(--border)",
-                flexDirection: "column",
-              }}>
-                <div style={{ display: "flex", gap: "0.4rem", width: "100%", alignItems: "center" }}>
-                  <input type="text" value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    style={{
-                      flex: 1, padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
-                      border: "1px solid var(--border)", background: "var(--card)",
-                      color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
-                    }}
-                  />
-                  <select value={editInterval}
-                    onChange={(e) => setEditInterval(Number(e.target.value))}
-                    style={{
-                      padding: "0.3rem 0.4rem", borderRadius: "0.25rem",
-                      border: "1px solid var(--border)", background: "var(--card)",
-                      color: "var(--foreground)", fontSize: "0.78rem", outline: "none",
-                    }}
-                  >
-                    {Object.entries(INTERVAL_OPTS).map(([k, v]) => (
-                      <option key={k} value={v}>{k}</option>
-                    ))}
-                  </select>
-                </div>
-                <textarea value={editPrompt}
-                  onChange={(e) => setEditPrompt(e.target.value)} rows={2}
-                  style={{
-                    width: "100%", padding: "0.3rem 0.5rem", borderRadius: "0.25rem",
-                    border: "1px solid var(--border)", background: "var(--card)",
-                    color: "var(--foreground)", fontSize: "0.78rem", resize: "vertical",
-                    outline: "none",
-                  }}
-                />
-                <div style={{ display: "flex", gap: "0.4rem" }}>
-                  <button onClick={() => handleSaveEdit(r.id)}
-                    style={{
-                      padding: "0.3rem 0.6rem", borderRadius: "0.25rem", border: "none",
-                      background: "var(--foreground)", color: "var(--background)",
-                      cursor: "pointer", fontSize: "0.78rem",
-                    }}
-                  >
-                    Save
-                  </button>
-                  <button onClick={() => setEditingId(null)}
-                    style={{
-                      padding: "0.3rem 0.6rem", borderRadius: "0.25rem",
-                      border: "1px solid var(--border)", background: "transparent",
-                      color: "var(--muted-foreground)", cursor: "pointer", fontSize: "0.78rem",
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Runs inline (when expanded) */}
             {isExpanded && r.results?.length > 0 && (
               <div style={{
@@ -581,6 +520,96 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
           </div>
         );
       })}
+
+      {/* Edit Modal */}
+      {editingId && (() => {
+        const r = routines.find(x => x.id === editingId);
+        if (!r) return null;
+        return (
+          <div
+            style={{
+              position: "fixed", inset: 0, zIndex: 1000,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              background: "rgba(0,0,0,0.5)",
+            }}
+            onClick={() => setEditingId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: "var(--card)", border: "1px solid var(--border)",
+                borderRadius: "0.5rem", padding: "1.25rem", width: "90%", maxWidth: "480px",
+                display: "flex", flexDirection: "column", gap: "0.75rem",
+                boxShadow: "0 8px 32px rgba(0,0,0,0.3)",
+              }}
+            >
+              <span style={{ fontSize: "0.95rem", fontWeight: 600, color: "var(--foreground)" }}>
+                ✏️ Edit Routine
+              </span>
+
+              <input type="text" value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                placeholder="Name"
+                style={{
+                  padding: "0.45rem 0.6rem", borderRadius: "0.3rem",
+                  border: "1px solid var(--border)", background: "var(--background)",
+                  color: "var(--foreground)", fontSize: "0.85rem", outline: "none",
+                }}
+              />
+
+              <textarea value={editPrompt}
+                onChange={(e) => setEditPrompt(e.target.value)} rows={4}
+                placeholder="Prompt"
+                style={{
+                  padding: "0.45rem 0.6rem", borderRadius: "0.3rem",
+                  border: "1px solid var(--border)", background: "var(--background)",
+                  color: "var(--foreground)", fontSize: "0.85rem", resize: "vertical",
+                  outline: "none",
+                }}
+              />
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+                <span style={{ fontSize: "0.72rem", color: "var(--muted-foreground)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  Schedule
+                </span>
+                <select value={editInterval}
+                  onChange={(e) => setEditInterval(Number(e.target.value))}
+                  style={{
+                    padding: "0.45rem 0.6rem", borderRadius: "0.3rem",
+                    border: "1px solid var(--border)", background: "var(--background)",
+                    color: "var(--foreground)", fontSize: "0.85rem", outline: "none",
+                  }}
+                >
+                  {Object.entries(INTERVAL_OPTS).map(([k, v]) => (
+                    <option key={k} value={v}>{k}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", marginTop: "0.25rem" }}>
+                <button onClick={() => setEditingId(null)}
+                  style={{
+                    padding: "0.4rem 0.85rem", borderRadius: "0.3rem",
+                    border: "1px solid var(--border)", background: "transparent",
+                    color: "var(--muted-foreground)", cursor: "pointer", fontSize: "0.82rem",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button onClick={() => handleSaveEdit(r.id)}
+                  style={{
+                    padding: "0.4rem 0.85rem", borderRadius: "0.3rem", border: "none",
+                    background: "var(--foreground)", color: "var(--background)",
+                    cursor: "pointer", fontSize: "0.82rem", fontWeight: 500,
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
