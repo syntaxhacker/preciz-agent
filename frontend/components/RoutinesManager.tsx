@@ -337,7 +337,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
 
       {/* Column headers */}
       <div style={{
-        display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 2rem 3rem",
+        display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 12rem",
         gap: "0.5rem", padding: "0.4rem 0", fontSize: "0.68rem",
         color: "var(--muted-foreground)", textTransform: "uppercase",
         letterSpacing: "0.05em", borderBottom: "1px solid var(--border)",
@@ -347,8 +347,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
         {colHeader("interval_minutes", "Schedule")}
         {colHeader("last_run", "Last Run")}
         {colHeader("next_run", "Upcoming")}
-        {colHeader("results", "#")}
-        <span />
+        <span style={{ textAlign: "right" }}>Actions</span>
       </div>
 
       {/* Rows */}
@@ -370,7 +369,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
             <div
               onClick={() => setExpandedId(isExpanded ? null : r.id)}
               style={{
-                display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 2rem 3rem",
+                display: "grid", gridTemplateColumns: "1.5rem 1.5fr 1fr 1.2fr 1.2fr 12rem",
                 gap: "0.5rem", padding: "0.5rem 0", alignItems: "center",
                 borderBottom: "1px solid var(--border)",
                 cursor: "pointer", transition: "background 0.1s",
@@ -425,14 +424,15 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                 {!isActive ? "disabled" : fmtNext(r.next_run, r.last_run)}
               </span>
 
-              {/* Runs count */}
-              <span style={{ color: "var(--muted-foreground)", fontSize: "0.72rem", textAlign: "center" }}>
-                {r.results?.length || 0}
-              </span>
+              {/* Actions inline */}
+              <div style={{ display: "flex", gap: "0.15rem", justifyContent: "flex-end", alignItems: "center" }}>
+                {iconBtn((e) => { e.stopPropagation(); handleRun(r.id); },
+                  isRunning ? "⏳" : (r.results?.length || 0) > 0 ? "↻" : "▶", "Run now")}
+                {iconBtn((e) => { e.stopPropagation(); handleEdit(r); }, "✏️", "Edit")}
+                {iconBtn((e) => { e.stopPropagation(); handleToggle(r.id); },
+                  isActive ? "⏸" : "▶", isActive ? "Disable" : "Enable")}
+                {iconBtn((e) => { e.stopPropagation(); handleDelete(r.id); }, "🗑", "Delete")}
 
-              {/* Actions */}
-              <div style={{ display: "flex", gap: "0.1rem", justifyContent: "flex-end" }}>
-                {iconBtn((e) => { e.stopPropagation(); handleRun(r.id); }, isRunning ? "⏳" : "▶", "Run now")}
                 <div style={{ position: "relative" }}>
                   {iconBtn(
                     (e) => { e.stopPropagation(); setMenuId(menuId === r.id ? null : r.id); },
@@ -445,7 +445,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                         position: "absolute", right: 0, top: "100%", zIndex: 50,
                         background: "var(--card)", border: "1px solid var(--border)",
                         borderRadius: "0.35rem", boxShadow: "var(--shadow-float)",
-                        minWidth: 140, padding: "0.25rem 0", fontSize: "0.78rem",
+                        minWidth: 150, padding: "0.25rem 0", fontSize: "0.78rem",
                       }}
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -466,13 +466,6 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                       {lastResult?.summary && (
                         <MenuItem onClick={() => downloadSummary(r)}>📥 Download summary</MenuItem>
                       )}
-                      <MenuItem onClick={() => handleEdit(r)}>✏️ Edit</MenuItem>
-                      <MenuItem onClick={() => handleToggle(r.id)}>
-                        {isActive ? "⏸ Disable" : "▶ Enable"}
-                      </MenuItem>
-                      <MenuItem onClick={() => handleDelete(r.id)} style={{ color: "var(--destructive)" }}>
-                        🗑 Delete
-                      </MenuItem>
                     </div>
                   )}
                 </div>
