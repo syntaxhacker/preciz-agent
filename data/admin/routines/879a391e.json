@@ -1,0 +1,11 @@
+{
+  "id": "879a391e",
+  "name": "Indian Deep Dive Weekly",
+  "prompt": "Research the most thoughtful discussions from the past week across intellectual Indian subreddits: r/CriticalThinkingIndia, r/IndianHistory, r/ISRO, r/Indian_Academia, r/Indianbooks, r/StartUpIndia, r/IndiaCoffee. Use reddit_top with time_filter week for each subreddit. Search the web for relevant deep-dive articles. Summarize the most interesting debates, historical analyses, academic discussions, space updates, startup insights, and book recommendations. Focus on depth over breadth \u2014 the goal is to capture truly insightful content.",
+  "interval_minutes": 10080,
+  "enabled": true,
+  "last_run": null,
+  "next_run": "2026-06-18T13:19:26.232179+00:00",
+  "created_at": "2026-06-11T13:19:26.232199+00:00",
+  "results": []
+}

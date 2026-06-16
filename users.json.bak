@@ -1,0 +1,22 @@
+{
+  "users": [
+    {
+      "username": "admin",
+      "password": "$2b$12$CsZinEMRIolVwmzX1YizTuCcxZNLYB1T1iAHqedmTmH/bqfQWONBi",
+      "role": "admin",
+      "created_at": "2026-06-12T20:54:31.301090+00:00"
+    },
+    {
+      "username": "qa",
+      "password": "$2b$12$O6xmpUkvtq2q0a7pAfCTTOdOuRJ1cFKTvSyXnzDjCBi.jyJ9ibU/2",
+      "role": "user",
+      "created_at": "2026-06-12T20:57:33.583131+00:00"
+    },
+    {
+      "username": "testuser2",
+      "password": "$2b$12$pidSFrH5fziYoB6mGCzVbewdptZtPXhe90dXzCj1RLIPLR/F5vrqa",
+      "role": "user",
+      "created_at": "2026-06-13T06:13:34.420189+00:00"
+    }
+  ]
+}

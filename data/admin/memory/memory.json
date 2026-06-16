@@ -1,0 +1,20 @@
+{
+  "ttl_days": 7,
+  "model_cache": {
+    "test/model": {
+      "context": 131072
+    }
+  },
+  "tool_feedback": {
+    "reddit_search": {
+      "success": 1,
+      "error": 0,
+      "total": 1
+    },
+    "tool": {
+      "success": 2,
+      "error": 0,
+      "total": 2
+    }
+  }
+}
