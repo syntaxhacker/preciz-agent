@@ -219,9 +219,20 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
             outline: "none",
           }}
         >
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>{fmtModel(m)}</option>
-          ))}
+          {(() => {
+            const openrouter = models.filter(m => !m.provider || m.provider === "openrouter");
+            const local = models.filter(m => m.provider === "local");
+            const groups: { label: string; items: ModelInfo[] }[] = [];
+            if (openrouter.length) groups.push({ label: "OpenRouter", items: openrouter });
+            if (local.length) groups.push({ label: "Local", items: local });
+            return groups.map(g => (
+              <optgroup key={g.label} label={g.label}>
+                {g.items.map(m => (
+                  <option key={m.id} value={m.id}>{fmtModel(m)}</option>
+                ))}
+              </optgroup>
+            ));
+          })()}
         </select>
         <button
           onClick={() => load(true)}

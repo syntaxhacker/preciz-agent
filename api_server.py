@@ -161,13 +161,12 @@ async def auth_status():
 # ── SSE Chat Streaming ──────────────────────────────────────────────────────
 
 from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalResponse
-from summarizer.model_utils import get_free_models
+from summarizer.model_utils import get_free_models, get_local_models
+from summarizer.constants import DEFAULT_MODEL, get_provider_for_model, get_provider_config
 import utils
 from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine, build_routine_prompt_context
 from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
-
-DEFAULT_MODEL = "openrouter/owl-alpha"
 
 DEBUG_IDS: set[str] = set()
 _active_sessions: set[str] = set()
@@ -453,9 +452,11 @@ async def stream_session(session_id: str):
 @app.get("/api/models")
 async def list_models(force: bool = False):
     mem = await asyncio.to_thread(load_memory)
-    free_models = await asyncio.to_thread(get_free_models, force_refresh=force)
+    openrouter_models = await asyncio.to_thread(get_free_models, force_refresh=force)
+    local_models = await asyncio.to_thread(get_local_models)
+    all_models = openrouter_models + local_models
     last_model = mem.get("last_model", DEFAULT_MODEL)
-    return {"models": free_models, "last_model": last_model}
+    return {"models": all_models, "last_model": last_model}
 
 # ── Sessions ────────────────────────────────────────────────────────────────
 
@@ -573,9 +574,11 @@ async def suggest_routine_prompt(session_id: str, body: SuggestPromptRequest):
     )
     try:
         from openai import AsyncOpenAI
+        provider = get_provider_for_model(model)
+        config = get_provider_config(provider)
         client = AsyncOpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            base_url=config["base_url"],
+            api_key=config["api_key"],
         )
         resp = await client.chat.completions.create(
             model=model,

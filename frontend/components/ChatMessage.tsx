@@ -8,6 +8,8 @@ import rehypeRaw from "rehype-raw";
 import SparklesIcon from "./SparklesIcon";
 import Shimmer from "./Shimmer";
 import React, { useState, useMemo } from "react";
+import { TOOL_ICONS } from "./ToolIcons";
+import { TOOL_LABEL, TOOL_ACCENT } from "../types";
 
 const baseComponents: Parameters<typeof ReactMarkdown>[0]["components"] = {
   code({ className, children, ...props }) {
@@ -104,37 +106,35 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
   const state = p.state ?? "input-available";
   const toolName = p.toolName ?? p.type?.replace("tool-", "") ?? "tool";
   const isError = state === "output-error";
+  const Icon = TOOL_ICONS[toolName];
+  const label = TOOL_LABEL[toolName] ?? toolName;
+  const accent = TOOL_ACCENT[toolName] ?? "var(--muted-foreground)";
   const displayInput = typeof p.input === "string" ? p.input : p.input !== undefined ? JSON.stringify(p.input, null, 2) : "";
   const displayOutput = isError ? String(p.errorText || "") : typeof p.output === "string" ? p.output : p.output ? JSON.stringify(p.output, null, 2) : "";
 
   return (
-    <div style={{ width: "100%", border: `1px solid var(--border)`, borderRadius: "var(--radius)", marginBottom: "1rem", overflow: "hidden" }}>
-      <button onClick={() => setOpen(!open)} style={{ display: "flex", width: "100%", alignItems: "center", justifyContent: "space-between", gap: "1rem", padding: "0.75rem", background: "none", border: "none", color: "var(--foreground)", cursor: "pointer", fontSize: "0.8rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-          <span style={{ fontWeight: 600 }}>{toolName}</span>
-          <StatusBadge state={state} />
-        </div>
-        <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="var(--muted-foreground)" strokeWidth="2" style={{ transition: "transform 0.2s", transform: open ? "rotate(180deg)" : "rotate(0deg)" }}>
+    <div style={{ marginBottom: "0.75rem" }}>
+      <button onClick={() => setOpen(!open)} style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", padding: "0.2rem 0.6rem", borderRadius: "9999px", border: `1px solid ${accent}33`, background: `${accent}0a`, color: "var(--foreground)", cursor: "pointer", fontSize: "0.78rem", lineHeight: 1.4 }}>
+        {Icon && <Icon size={15} />}
+        <span style={{ fontWeight: 500 }}>{label}</span>
+        <span style={{ width: 5, height: 5, borderRadius: "50%", background: STATUS_COLORS[state] ?? "var(--muted-foreground)", display: "inline-block", animation: state === "input-available" ? "thinking-dot 1.4s ease-in-out infinite" : undefined }} />
+        <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="var(--muted-foreground)" strokeWidth="2" style={{ transition: "transform 0.2s", transform: open ? "rotate(180deg)" : "rotate(0deg)" }}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
       </button>
       {open && (
-        <div style={{ padding: "0 0.75rem 0.75rem", animation: "fade-up 0.2s ease both" }}>
+        <div style={{ marginTop: "0.35rem", borderLeft: `3px solid ${accent}`, borderRadius: "0 var(--radius) var(--radius) 0", padding: "0.5rem 0.75rem", background: "var(--muted)", animation: "fade-up 0.15s ease both" }}>
           {displayInput && (
-            <div style={{ marginBottom: "0.75rem" }}>
-              <h4 style={{ fontSize: "0.65rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted-foreground)", margin: "0 0 0.5rem 0" }}>Parameters</h4>
-              <pre style={{ background: "var(--muted)", padding: "0.5rem 0.75rem", borderRadius: "var(--radius)", fontSize: "0.7rem", overflow: "auto", margin: 0, lineHeight: 1.5, fontFamily: "SF Mono, Cascadia Code, Fira Code, JetBrains Mono, monospace" }}>{displayInput}</pre>
+            <div style={{ marginBottom: "0.5rem" }}>
+              <h4 style={{ fontSize: "0.6rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted-foreground)", margin: "0 0 0.35rem 0" }}>Parameters</h4>
+              <pre style={{ background: "var(--background)", padding: "0.35rem 0.6rem", borderRadius: "var(--radius)", fontSize: "0.68rem", overflow: "auto", margin: 0, lineHeight: 1.45, fontFamily: "SF Mono, Cascadia Code, Fira Code, JetBrains Mono, monospace" }}>{displayInput}</pre>
             </div>
           )}
           {displayOutput && (
             <div>
-              <h4 style={{ fontSize: "0.65rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: isError ? "var(--destructive)" : "var(--muted-foreground)", margin: "0 0 0.5rem 0" }}>{isError ? "Error" : "Result"}</h4>
-              <div style={{ background: isError ? "oklch(0.7 0.15 25 / 0.1)" : "var(--muted)", padding: "0.5rem 0.75rem", borderRadius: "var(--radius)", fontSize: "0.7rem", overflow: "auto", lineHeight: 1.65, color: isError ? "var(--destructive)" : "var(--foreground)" }}>
-                <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.7rem" }}>
+              <h4 style={{ fontSize: "0.6rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: isError ? "var(--destructive)" : "var(--muted-foreground)", margin: "0 0 0.35rem 0" }}>{isError ? "Error" : "Result"}</h4>
+              <div style={{ background: isError ? "oklch(0.7 0.15 25 / 0.08)" : "var(--background)", padding: "0.4rem 0.6rem", borderRadius: "var(--radius)", fontSize: "0.68rem", overflow: "auto", lineHeight: 1.6, color: isError ? "var(--destructive)" : "var(--foreground)" }}>
+                <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.68rem" }}>
                   <ReactMarkdown components={baseComponents} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput.length > 2000 ? displayOutput.slice(0, 2000) + "\n\n*...truncated*" : displayOutput}</ReactMarkdown>
                 </div>
               </div>

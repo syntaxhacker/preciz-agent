@@ -11,48 +11,34 @@ from typing import Generator, Union
 
 load_dotenv()
 
-DEFAULT_MODEL = "openrouter/owl-alpha"
+from .constants import (
+    DEFAULT_MODEL, get_provider_for_model, get_provider_config,
+    FETCH_COMMENT_LIMIT, FETCH_POST_LIMIT, FETCH_WEB_LIMIT,
+    FETCH_MULTI_POST_LIMIT, FETCH_MULTI_COMMENT_LIMIT,
+    MIN_COMMENT_SCORE,
+    FORMAT_COMMENTS_PER_POST, FORMAT_COMMENT_BODY_CAP, FORMAT_SELFTEXT_CAP, FORMAT_TOTAL_CAP,
+    TOOL_RESULT_CONTEXT_CAP, MAX_ROUNDS, AGENT_MAX_TOKENS,
+    TOOL_MARKERS, LONGCAT_NAME_MAP, ALL_TOOLS, ALL_TOOLS_PATTERN,
+)
 _MAX_RETRIES = 3
-
-# Fetch limits
-FETCH_COMMENT_LIMIT = 30
-FETCH_POST_LIMIT = 20
-FETCH_WEB_LIMIT = 10
-FETCH_MULTI_POST_LIMIT = 10
-FETCH_MULTI_COMMENT_LIMIT = 20
-
-# Formatting caps
-FORMAT_COMMENTS_PER_POST = 20
-FORMAT_COMMENT_BODY_CAP = 1500
-FORMAT_SELFTEXT_CAP = 4000
-FORMAT_TOTAL_CAP = 30000
-
-# Agent context
-TOOL_RESULT_CONTEXT_CAP = 6000
-
-MAX_ROUNDS = 12
-AGENT_MAX_TOKENS = 4000
 
 
 @dataclass
 class StreamChunk:
     """A chunk of streaming text from the LLM."""
     text: str
-def get_client():
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
-        raise ValueError("OPENROUTER_API_KEY not set in .env")
-    return OpenAI(
-        base_url="https://openrouter.ai/api/v1",
-        api_key=api_key,
-        default_headers={
-            "HTTP-Referer": "https://github.com/syntaxhacker/redisum",
-            "X-Title": "Reddit Investor Summary",
-        },
+def get_client(model=None):
+    provider = get_provider_for_model(model)
+    config = get_provider_config(provider)
+    client = OpenAI(
+        base_url=config["base_url"],
+        api_key=config["api_key"],
+        default_headers=config.get("default_headers", {}),
     )
+    return client
 
 def _call_llm(messages, model, max_tokens):
-    client = get_client()
+    client = get_client(model)
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
     for attempt in range(_MAX_RETRIES):
         try:
@@ -85,7 +71,7 @@ def _call_llm(messages, model, max_tokens):
 
 def _call_llm_stream(messages, model, max_tokens):
     """Generator: yields text chunks from a streaming LLM call."""
-    client = get_client()
+    client = get_client(model)
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
     for attempt in range(_MAX_RETRIES):
         try:
@@ -132,7 +118,6 @@ def _stream_agent_round(messages, model, max_tokens):
     last_yielded = 0
     has_tool_chars = False
     suppress_output = False
-    TOOL_MARKERS = ("<tool=", "<longcat_tool_call>", "<|tool|>")
     BUFFER_LIMIT = 500
 
     for chunk in _call_llm_stream(messages, model, max_tokens):
@@ -165,7 +150,7 @@ def _stream_agent_round(messages, model, max_tokens):
 
 
 def _call_llm_json(messages, model):
-    client = get_client()
+    client = get_client(model)
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
     for attempt in range(_MAX_RETRIES):
         try:
@@ -647,12 +632,18 @@ def _format_tool_results(results, kind):
     for r in results:
         if kind == "reddit":
             comments_preview = ""
-            for c in r.get("comments", [])[:FORMAT_COMMENTS_PER_POST]:
+            for c in r.get("comments", []):
+                if c.get("score", 0) < MIN_COMMENT_SCORE:
+                    continue
+                if len(comments_preview) > FORMAT_COMMENT_BODY_CAP:
+                    break
                 body = c.get("body", "")
                 if len(body) > FORMAT_COMMENT_BODY_CAP:
                     body = body[:FORMAT_COMMENT_BODY_CAP] + "..."
                 comments_preview += f"\n  - u/{c.get('author','?')} (+{c.get('score',0)}): {body}"
                 for reply in c.get("replies", [])[:5]:
+                    if reply.get("score", 0) < MIN_COMMENT_SCORE:
+                        continue
                     reply_body = reply.get("body", "")
                     if len(reply_body) > FORMAT_COMMENT_BODY_CAP:
                         reply_body = reply_body[:FORMAT_COMMENT_BODY_CAP] + "..."
@@ -731,7 +722,7 @@ def _execute_fact_check(claim):
             {"role": "system", "content": FACT_CHECK_SYSTEM},
             {"role": "user", "content": user},
         ],
-        model=None,
+        model="openrouter/owl-alpha",
         max_tokens=1500,
     )
 
@@ -757,13 +748,11 @@ def _parse_tool_calls(reply):
     longcat = re.search(r"<longcat_tool_call>(.*?)(?:</longcat_tool_call>|$)", reply, re.DOTALL)
     if longcat:
         content = longcat.group(1)
-        # Extract tool name — the value is wrapped in <longcat_arg_value> tags
         name_match = re.search(
             r"<longcat_arg_key>name</longcat_arg_key>\s*<longcat_arg_value>(\w+)</longcat_arg_value>",
             content,
         )
         if not name_match:
-            # Fallback: try reading the tool name from raw content
             fallback = re.match(r"\s*(\w+)>\s*(.*)", content, re.DOTALL)
             if fallback and fallback.group(1) != "name":
                 raw_text = fallback.group(2).strip()
@@ -772,26 +761,12 @@ def _parse_tool_calls(reply):
                 return [(fallback.group(1), raw_text)]
             return []
         raw_name = name_match.group(1)
-        # Map longcat names to our tool names
-        name_map = {
-            "get_top_posts": "reddit_top",
-            "search_posts": "reddit_search",
-            "search_web": "web_search",
-            "fetch_article": "fetch_article",
-            "generate_report": "generate_report",
-            "fact_check": "fact_check",
-            "multi_reddit": "multi_reddit",
-            "reddit_urls": "reddit_urls",
-            "linkedin_jobs": "linkedin_jobs",
-        }
-        tool_name = name_map.get(raw_name, raw_name)
-        # Extract arguments — values are wrapped in <longcat_arg_value> tags
+        tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)
         args = re.findall(
             r"<longcat_arg_key>(\w+)</longcat_arg_key>\s*<longcat_arg_value>(.*?)</longcat_arg_value>",
             content, re.DOTALL,
         )
         arg_dict = {k: v.strip() for k, v in args}
-        # Convert to input format
         if tool_name == "reddit_top":
             sub = arg_dict.get("subreddit", "wallstreetbets")
             tf = arg_dict.get("time_filter", "7d")
@@ -810,6 +785,40 @@ def _parse_tool_calls(reply):
         else:
             return [(tool_name, json.dumps(arg_dict))]
 
+    # Format 5: <|tool_call_start|>[name(key='val', ...)]<|tool_call_end|>
+    bracket = re.search(
+        r"<\|tool_call_start\|>\s*\[(\w+)\((.+?)\)\]\s*<\|tool_call_end\|>",
+        reply, re.DOTALL,
+    )
+    if bracket:
+        raw_name = bracket.group(1)
+        args_str = bracket.group(2).strip()
+        tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)
+        # Parse key='val' or key="val" pairs
+        arg_pairs = re.findall(r"(\w+)=['\"](.*?)['\"]", args_str)
+        arg_dict = {k: v.strip() for k, v in arg_pairs}
+        if tool_name in ("web_search", "fetch_article", "fact_check"):
+            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
+        elif tool_name == "reddit_top":
+            sub = arg_dict.get("subreddit", "wallstreetbets")
+            tf = arg_dict.get("time_filter", "7d")
+            return [(tool_name, f"{sub}:{tf}")]
+        elif tool_name == "reddit_search":
+            sub = arg_dict.get("subreddit", "")
+            q = arg_dict.get("query", "")
+            return [(tool_name, f"{sub}:{q}")]
+        elif tool_name == "linkedin_jobs":
+            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
+            return [(tool_name, q)]
+        elif tool_name == "generate_report":
+            return [(tool_name, json.dumps(arg_dict))]
+        elif tool_name == "bash":
+            return [(tool_name, args_str)]
+        elif not arg_pairs:
+            return [(tool_name, args_str)]
+        else:
+            return [(tool_name, json.dumps(arg_dict))]
+
     return []
 
 
@@ -819,6 +828,7 @@ def _strip_tool_tags(text):
     text = re.sub(r"<\|tool\|>.*(?:<\|end\|>)", "", text, flags=re.DOTALL)
     text = re.sub(r"<\|end\|>", "", text, flags=re.DOTALL)
     text = re.sub(r"<longcat_tool_call>.*?(?:</longcat_tool_call>|$)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<\|tool_call_start\|>.*?<\|tool_call_end\|>", "", text, flags=re.DOTALL)
     text = re.sub(r"## Tool Result \(.*?\).*?(?=\n#|\n\*\*|\Z)", "", text, flags=re.DOTALL)
     text = re.sub(r"^Here is the data from .*?:\s*\n", "", text, flags=re.MULTILINE)
     return text.strip()
@@ -890,7 +900,7 @@ def _detect_malformed_tool(reply):
         )
 
     # Tool name with input but no tags at all
-    m = re.match(r"^\s*(web_search|reddit_top|reddit_search|multi_reddit|reddit_urls|fetch_article|fetch_articles|generate_report|fact_check)\s*[:>]\s*(.+)", reply.strip(), re.IGNORECASE)
+    m = re.match(r"^\s*(" + ALL_TOOLS_PATTERN + r")\s*[:>]\s*(.+)", reply.strip(), re.IGNORECASE)
     if m:
         name, inp = m.group(1), m.group(2).strip()
         return (
@@ -1096,6 +1106,8 @@ def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top
         else:
             comments_lines = []
             for c in p.get("comments", []):
+                if c.get("score", 0) < MIN_COMMENT_SCORE:
+                    continue
                 body = c.get("body", "")
                 if len(body) > MAX_COMMENT_CHARS:
                     body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
@@ -1207,6 +1219,8 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
         else:
             comments_lines = []
             for c in p.get("comments", []):
+                if c.get("score", 0) < MIN_COMMENT_SCORE:
+                    continue
                 body = c.get("body", "")
                 if len(body) > MAX_COMMENT_CHARS:
                     body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
@@ -1214,6 +1228,8 @@ def _format_post_blocks(posts, mode="top", subreddit=""):
                     f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
                 )
                 for reply in c.get("replies", [])[:5]:
+                    if reply.get("score", 0) < MIN_COMMENT_SCORE:
+                        continue
                     reply_body = reply.get("body", "")
                     if len(reply_body) > MAX_COMMENT_CHARS:
                         reply_body = reply_body[:MAX_COMMENT_CHARS] + "... [truncated]"

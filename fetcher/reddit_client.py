@@ -66,15 +66,17 @@ def fetch_top_posts(subreddit_name, time_filter, limit=10, listing="top", user_i
         })
     return posts
 
-def fetch_top_comments(post_id, limit=10, reply_limit=5, user_id=None):
+def fetch_top_comments(post_id, limit=10, reply_limit=5, user_id=None, min_score=10):
     reddit = get_reddit(user_id)
     submission = reddit.submission(id=post_id)
-    submission.comments.replace_more(limit=0)
+    submission.comments.replace_more(limit=16)
     comments = []
     for comment in submission.comments[:limit]:
+        if not hasattr(comment, "body") or comment.score < min_score:
+            continue
         comment_data = {
             "id": comment.id,
-            "body": comment.body[:2000] if hasattr(comment, "body") and comment.body else "",
+            "body": comment.body[:2000] if comment.body else "",
             "score": comment.score,
             "author": str(comment.author) if comment.author else "[deleted]",
             "replies": [],
@@ -82,6 +84,8 @@ def fetch_top_comments(post_id, limit=10, reply_limit=5, user_id=None):
         if hasattr(comment, "replies"):
             actual_replies = [r for r in comment.replies if hasattr(r, 'body')][:reply_limit]
             for reply in actual_replies:
+                if reply.score < min_score:
+                    continue
                 comment_data["replies"].append({
                     "id": reply.id,
                     "body": reply.body[:2000] if reply.body else "",
@@ -153,7 +157,7 @@ def search_posts(subreddit_name, query, time_filter, limit=10, comment_limit=5, 
     posts.sort(key=lambda p: p["score"], reverse=True)
     return posts
 
-def _fetch_single_post(url, comment_limit, user_id=None):
+def _fetch_single_post(url, comment_limit, user_id=None, min_score=10):
     import re
     reddit = get_reddit(user_id)
     url = url.strip()
@@ -166,15 +170,28 @@ def _fetch_single_post(url, comment_limit, user_id=None):
         submission = reddit.submission(id=match.group(1))
         submission.comment_limit = comment_limit
         _ = submission.title
+        submission.comments.replace_more(limit=32)
         comments = []
-        for c in submission.comments.list()[:comment_limit]:
-            if hasattr(c, "body"):
-                comments.append({
-                    "id": c.id,
-                    "body": c.body[:2000],
-                    "score": c.score,
-                    "author": str(c.author) if c.author else "[deleted]",
-                })
+        for c in submission.comments[:comment_limit]:
+            if not hasattr(c, "body") or c.score < min_score:
+                continue
+            comment_data = {
+                "id": c.id,
+                "body": c.body[:2000] if c.body else "",
+                "score": c.score,
+                "author": str(c.author) if c.author else "[deleted]",
+                "replies": [],
+            }
+            if hasattr(c, "replies"):
+                for r in c.replies:
+                    if hasattr(r, "body") and r.score >= min_score:
+                        comment_data["replies"].append({
+                            "id": r.id,
+                            "body": r.body[:2000] if r.body else "",
+                            "score": r.score,
+                            "author": str(r.author) if r.author else "[deleted]",
+                        })
+            comments.append(comment_data)
         return {
             "id": submission.id,
             "title": submission.title,
