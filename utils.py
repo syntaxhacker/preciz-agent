@@ -239,7 +239,7 @@ def build_memory_context() -> str:
     return "\n".join(parts)
 
 
-def save_reddit_credentials(user_id: str, client_id: str, client_secret: str):
+def save_reddit_credentials(user_id: str, client_id: str, client_secret: str, username: str = "", password: str = ""):
     _d = reddit_creds_dir()
     os.makedirs(_d, exist_ok=True)
     path = os.path.join(_d, f"{user_id}.json")
@@ -250,6 +250,8 @@ def save_reddit_credentials(user_id: str, client_id: str, client_secret: str):
                 "user_id": user_id,
                 "client_id": client_id,
                 "client_secret": client_secret,
+                "username": username,
+                "password": password,
                 "updated": datetime.now(timezone.utc).isoformat(),
             }, f)
         os.replace(tmp, path)

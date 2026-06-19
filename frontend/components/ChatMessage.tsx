@@ -221,7 +221,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
               <MessageEditor key={msgText} initialText={msgText} onSubmit={(trimmed) => { if (index !== undefined) onEditSubmit?.(index, trimmed); }} onCancel={() => onEditCancel?.()} />
             ) : (
               <div className="markdown-content" onClick={handleSourceClick}>
-                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text?.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown>
               </div>
             )}
           </div>
@@ -246,13 +246,16 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
           </div>
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {tools.map((p: any, i) => <ToolPart key={p.toolCallId ?? i} p={p} />)}
-            {!hasTools && text && <div className="markdown-content" onClick={handleSourceClick}><ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown></div>}
+            {!hasTools && text && <div className="markdown-content" onClick={handleSourceClick}><ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown></div>}
             {!hasTools && !text && <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", fontStyle: "italic" }}>Tool result unavailable</div>}
           </div>
         </div>
       </div>
     );
   }
+
+  const sanitizedText = text?.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "")
+    .replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "");
 
   // Assistant message - RENDER PLAIN TEXT DURING STREAMING (no ReactMarkdown)
   return (
@@ -268,12 +271,12 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
               <Shimmer duration={1} className="" style={{ fontWeight: 600 }}>Synthesizing...</Shimmer>
             </div>
           )}
-          {text && (
+          {sanitizedText && (
             <div className="markdown-content" onClick={handleSourceClick}>
               {isLoading ? (
-                <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65, fontSize: "0.85rem", wordBreak: "break-word" }}>{text}</div>
+                <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65, fontSize: "0.85rem", wordBreak: "break-word" }}>{sanitizedText}</div>
               ) : (
-                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{sanitizedText}</ReactMarkdown>
               )}
             </div>
           )}

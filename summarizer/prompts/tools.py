@@ -45,6 +45,31 @@ TOOL_DEFINITIONS = [
         ),
     },
     {
+        "name": "reddit_feed",
+        "format": "`<tool=reddit_feed>listing:limit</tool>`",
+        "examples": [
+            "`<tool=reddit_feed>hot:15</tool>`",
+            "`<tool=reddit_feed>new:25</tool>`",
+        ],
+        "rules": (
+            "Fetch your personal Reddit home feed (posts from your subscribed subreddits). "
+            "listing: hot (default), new, rising, top, controversial. limit: number of posts (default 15). "
+            "Requires REDDIT_USERNAME and REDDIT_PASSWORD in .env."
+        ),
+    },
+    {
+        "name": "reddit_mark_read",
+        "format": "`<tool=reddit_mark_read>post_id1 post_id2</tool>`",
+        "examples": [
+            "`<tool=reddit_mark_read>abc123 xyz789</tool>`",
+        ],
+        "rules": (
+            "Hide (mark as read) Reddit posts by their post IDs. Space or comma separated. "
+            "Use after summarizing a user's feed to mark processed posts as read. "
+            "Requires REDDIT_USERNAME and REDDIT_PASSWORD in .env."
+        ),
+    },
+    {
         "name": "web_search",
         "format": "`<tool=web_search>search query</tool>`",
         "examples": [

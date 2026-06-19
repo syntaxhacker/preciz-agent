@@ -9,25 +9,44 @@ load_dotenv()
 _reddit = None
 
 def get_reddit(user_id=None):
+    username = None
+    password = None
+    client_id = None
+    client_secret = None
+
     if user_id:
         try:
             from utils import get_reddit_credentials
             creds = get_reddit_credentials(user_id)
-            if creds and creds.get("client_id") and creds.get("client_secret"):
-                return praw.Reddit(
-                    client_id=creds["client_id"],
-                    client_secret=creds["client_secret"],
-                    user_agent="preciz/1.0",
-                )
+            if creds:
+                client_id = creds.get("client_id") or client_id
+                client_secret = creds.get("client_secret") or client_secret
+                username = creds.get("username") or username
+                password = creds.get("password") or password
         except Exception:
             pass
+
+    if not client_id:
+        client_id = os.getenv("REDDIT_CLIENT_ID")
+    if not client_secret:
+        client_secret = os.getenv("REDDIT_CLIENT_SECRET")
+    if not username:
+        username = os.getenv("REDDIT_USERNAME")
+    if not password:
+        password = os.getenv("REDDIT_PASSWORD")
+
+    kwargs = {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "user_agent": os.getenv("REDDIT_USER_AGENT", "redisum/1.0"),
+    }
+    if username and password:
+        kwargs["username"] = username
+        kwargs["password"] = password
+
     global _reddit
     if _reddit is None:
-        _reddit = praw.Reddit(
-            client_id=os.getenv("REDDIT_CLIENT_ID"),
-            client_secret=os.getenv("REDDIT_CLIENT_SECRET"),
-            user_agent=os.getenv("REDDIT_USER_AGENT", "redisum/1.0"),
-        )
+        _reddit = praw.Reddit(**kwargs)
     return _reddit
 
 TIME_FILTERS = {
@@ -237,3 +256,114 @@ def fetch_multi_subreddit(subreddits_str, time_filter, post_limit=10, comment_li
                 all_posts.append(p)
     all_posts.sort(key=lambda p: p["score"], reverse=True)
     return all_posts
+
+
+HOME_FEED_EXCLUDE = [
+    "MadeMeSmile", "ContagiousLaughter", "aww", "HumansBeingBros",
+    "spaceporn", "vegetablegardening", "PrequelMemes", "funny",
+    "mildlyinteresting", "interestingasfuck",
+]
+
+_sub_cache = None
+
+def _get_subscribed_set(user_id=None):
+    global _sub_cache
+    if _sub_cache is not None:
+        return _sub_cache
+    try:
+        reddit = get_reddit(user_id)
+        _sub_cache = set(sub.display_name.lower() for sub in reddit.user.subreddits(limit=None))
+    except Exception:
+        _sub_cache = set()
+    return _sub_cache
+
+def fetch_home_feed(limit=25, listing="hot", comment_limit=5, user_id=None, exclude_subreddits=None):
+    """Fetch the authenticated user's Reddit home feed, filtering to only subscribed subreddits."""
+    reddit = get_reddit(user_id)
+
+    front = getattr(reddit, "front", None)
+    if front is None:
+        return []
+
+    if listing == "hot":
+        submissions = front.hot(limit=limit)
+    elif listing == "new":
+        submissions = front.new(limit=limit)
+    elif listing == "rising":
+        submissions = front.rising(limit=limit)
+    elif listing == "controversial":
+        submissions = front.controversial(limit=limit)
+    elif listing == "top":
+        submissions = front.top(limit=limit)
+    else:
+        submissions = front.hot(limit=limit)
+
+    excluded_set = set(s.lower() for s in (exclude_subreddits or HOME_FEED_EXCLUDE))
+    subscribed_set = _get_subscribed_set(user_id)
+
+    posts = []
+    for submission in submissions:
+        sub_name = submission.subreddit.display_name
+        sl = sub_name.lower()
+        if sl in excluded_set:
+            continue
+        if subscribed_set and sl not in subscribed_set:
+            continue
+        posts.append({
+            "id": submission.id,
+            "title": submission.title,
+            "selftext": submission.selftext[:5000] if submission.selftext else "",
+            "score": submission.score,
+            "num_comments": submission.num_comments,
+            "created_utc": submission.created_utc,
+            "url": submission.url,
+            "permalink": f"https://reddit.com{submission.permalink}",
+            "author": str(submission.author) if submission.author else "[deleted]",
+            "subreddit_name": sub_name,
+        })
+
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        fut_to_post = {executor.submit(fetch_top_comments, p["id"], comment_limit, user_id=user_id): p for p in posts}
+        for future in as_completed(fut_to_post):
+            fut_to_post[future]["comments"] = future.result()
+
+    posts.sort(key=lambda p: p["score"], reverse=True)
+    return posts
+
+
+def list_subscribed_subreddits(user_id=None):
+    """List all subreddits the authenticated user is subscribed to."""
+    reddit = get_reddit(user_id)
+    subs = []
+    try:
+        for sub in reddit.user.subreddits(limit=None):
+            subs.append({
+                "display_name": sub.display_name,
+                "title": sub.title,
+                "subscribers": getattr(sub, "subscribers", 0),
+                "over18": getattr(sub, "over18", False),
+            })
+    except Exception as e:
+        return f"Error fetching subscriptions: {e}"
+    return subs
+
+def hide_posts(post_ids, user_id=None):
+    """Hide (mark as read) Reddit posts by ID. Requires authenticated Reddit."""
+    reddit = get_reddit(user_id)
+    hidden = []
+    failed = []
+    for pid in post_ids:
+        pid = pid.strip()
+        if not pid:
+            continue
+        try:
+            submission = reddit.submission(id=pid)
+            submission.hide()
+            hidden.append(pid)
+        except Exception as e:
+            failed.append((pid, str(e)))
+
+    result = f"Hid {len(hidden)} post(s)."
+    if failed:
+        result += f" {len(failed)} failed: {'; '.join(f'{pid}: {err}' for pid, err in failed)}"
+    return result

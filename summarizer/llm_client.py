@@ -206,6 +206,7 @@ def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) ->
     from fetcher.reddit_client import (
         fetch_posts_with_comments, search_posts, search_all_reddit,
         fetch_multi_subreddit, fetch_posts_by_urls,
+        fetch_home_feed, hide_posts,
     )
     from fetcher.web_search import search_news
     from fetcher.article_extractor import fetch_article_content, fetch_articles
@@ -269,6 +270,19 @@ def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) ->
         urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
         posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
         return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "reddit_feed":
+        parts = tool_input.split(":")
+        listing = parts[0].strip() if len(parts) > 0 else "hot"
+        limit = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else 15
+        posts = fetch_home_feed(limit=limit, listing=listing, user_id=user_id)
+        if not posts:
+            return "No posts returned. Ensure REDDIT_USERNAME and REDDIT_PASSWORD are set in .env for authenticated access."
+        return _format_tool_results(posts, "reddit")
+
+    elif tool_name == "reddit_mark_read":
+        post_ids = [p.strip() for p in tool_input.replace(",", " ").split() if p.strip()]
+        return hide_posts(post_ids, user_id=user_id)
 
     elif tool_name == "fetch_article":
         article = fetch_article_content(tool_input.strip())
@@ -819,6 +833,36 @@ def _parse_tool_calls(reply):
         else:
             return [(tool_name, json.dumps(arg_dict))]
 
+    # Format 6: <tool_call>{"name":"...","arguments":{...}}</tool_call> (OpenAI JSON format)
+    json_call = re.search(
+        r"<tool_call>\s*\{.*?\"name\"\s*:\s*\"(\w+)\".*?\"arguments\"\s*:\s*(\{.*?\})\s*\}\s*</tool_call>",
+        reply, re.DOTALL,
+    )
+    if json_call:
+        raw_name = json_call.group(1)
+        tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)
+        try:
+            arg_dict = json.loads(json_call.group(2))
+        except json.JSONDecodeError:
+            pass
+        if tool_name in ("web_search", "fetch_article", "fact_check"):
+            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
+        elif tool_name == "reddit_top":
+            sub = arg_dict.get("subreddit", "wallstreetbets")
+            tf = arg_dict.get("time_filter", "7d")
+            return [(tool_name, f"{sub}:{tf}")]
+        elif tool_name == "reddit_search":
+            sub = arg_dict.get("subreddit", "")
+            q = arg_dict.get("query", "")
+            return [(tool_name, f"{sub}:{q}")]
+        elif tool_name == "linkedin_jobs":
+            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
+            return [(tool_name, q)]
+        elif tool_name == "generate_report":
+            return [(tool_name, json.dumps(arg_dict))]
+        else:
+            return [(tool_name, json.dumps(arg_dict))]
+
     return []
 
 
@@ -829,6 +873,7 @@ def _strip_tool_tags(text):
     text = re.sub(r"<\|end\|>", "", text, flags=re.DOTALL)
     text = re.sub(r"<longcat_tool_call>.*?(?:</longcat_tool_call>|$)", "", text, flags=re.DOTALL)
     text = re.sub(r"<\|tool_call_start\|>.*?<\|tool_call_end\|>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<tool_call>.*?</tool_call>", "", text, flags=re.DOTALL)
     text = re.sub(r"## Tool Result \(.*?\).*?(?=\n#|\n\*\*|\Z)", "", text, flags=re.DOTALL)
     text = re.sub(r"^Here is the data from .*?:\s*\n", "", text, flags=re.MULTILINE)
     return text.strip()

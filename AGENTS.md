@@ -24,9 +24,35 @@
 ./run.sh frontend
 ```
 
+## API Auth (admin)
+
+```bash
+# Default admin credentials: admin / admin
+TOKEN=$(curl -s -X POST http://localhost:8000/api/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
+# Use with any endpoint
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/routines
+```
+
 - Backend: FastAPI on `:8000` (`api_server.py`)
 - Frontend: Next.js 16 on `:3000` (`frontend/`), uses Bun as package manager
 - SearXNG: Docker container on `:4000`
+- Python venv: `.venv/` — always use it (`./venv/bin/python ...` or `.venv/bin/python ...`). Never `pip install` without first checking if the venv exists.
+
+## Environment (`.env`)
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `REDDIT_CLIENT_ID` | Yes | Reddit script app client ID |
+| `REDDIT_CLIENT_SECRET` | Yes | Reddit script app client secret |
+| `REDDIT_USER_AGENT` | No | User agent string (default: `redisum/1.0`) |
+| `REDDIT_USERNAME` | For auth tools | Reddit account username |
+| `REDDIT_PASSWORD` | For auth tools | Reddit account password |
+| `OPENROUTER_API_KEY` | Yes | OpenRouter API key for LLM calls |
+| `UPSTOX_API_KEY` / `UPSTOX_API_SECRET` | Optional | Upstox trading API |
+| `INDMONEY_ACCESS_TOKEN` | Optional | INDmoney portfolio access |
 
 ## TypeScript
 
@@ -116,6 +142,8 @@ User Message → Round 1: LLM Streaming → No Tool → Final Response
 | `reddit_search` | `subreddit:query` (blank = all Reddit) | PRAW |
 | `multi_reddit` | `sub1,sub2:time_filter:listing` | PRAW |
 | `reddit_urls` | newline-separated URLs | PRAW |
+| `reddit_feed` | `listing:limit` | PRAW (auth: REDDIT_USERNAME/PASSWORD) |
+| `reddit_mark_read` | space/comma-separated post IDs | PRAW (auth: REDDIT_USERNAME/PASSWORD) |
 | `fetch_article` | single URL | article extractor |
 | `fetch_articles` | newline-separated URLs | article extractor (parallel) |
 | `generate_report` | JSON config | multi-agent report pipeline |

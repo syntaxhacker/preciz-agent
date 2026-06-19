@@ -87,7 +87,7 @@ AGENT_MAX_TOKENS = 4000
 
 # ── Tool call markers ───────────────────────────────────────────────────────
 
-TOOL_MARKERS = ("<tool=", "<longcat_tool_call>", "<|tool|>", "<|tool_call_start|>")
+TOOL_MARKERS = ("<tool=", "<longcat_tool_call>", "<|tool|>", "<|tool_call_start|>", "<tool_call>")
 
 # ── Longcat → internal name mapping ─────────────────────────────────────────
 
@@ -101,6 +101,8 @@ LONGCAT_NAME_MAP = {
     "multi_reddit": "multi_reddit",
     "reddit_urls": "reddit_urls",
     "linkedin_jobs": "linkedin_jobs",
+    "reddit_feed": "reddit_feed",
+    "hide_posts": "reddit_mark_read",
 }
 
 # ── All known tool names ────────────────────────────────────────────────────
@@ -109,6 +111,7 @@ ALL_TOOLS = [
     "web_search", "reddit_top", "reddit_search", "multi_reddit",
     "reddit_urls", "fetch_article", "fetch_articles",
     "generate_report", "fact_check", "linkedin_jobs", "bash",
+    "reddit_feed", "reddit_mark_read",
 ]
 
 ALL_TOOLS_PATTERN = "|".join(ALL_TOOLS)
