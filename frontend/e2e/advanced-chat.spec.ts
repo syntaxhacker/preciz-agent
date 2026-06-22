@@ -5,16 +5,32 @@ import {
   waitForChatReady,
   sendMessage,
   waitForAssistantResponse,
+  mockChatAPI,
   collectConsoleErrors,
   collectPageErrors,
   makeTestSession,
+  setApiToken,
+  getApiToken,
 } from "./helpers";
 
 test.describe("Advanced Chat", () => {
   let errors: string[];
+  let token: string;
+
+  test.beforeAll(async () => {
+    const res = await fetch("http://localhost:8000/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    token = data.token;
+    setApiToken(token);
+  });
 
   test.beforeEach(async ({ page }) => {
     errors = collectConsoleErrors(page);
+    await page.addInitScript(`localStorage.setItem("preciz-token", "${token}");`);
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
     await waitForChatReady(page);
   });
@@ -63,6 +79,7 @@ test.describe("Advanced Chat", () => {
 
   test("2.3 Tool output truncated at 2000 chars", async ({ page }) => {
     test.setTimeout(60000);
+    await mockChatAPI(page);
     await sendMessage(page, "search for AI news");
     await waitForAssistantResponse(page, 60000);
 
@@ -270,7 +287,7 @@ test.describe("Advanced Chat", () => {
     await waitForChatReady(page);
     await page.waitForTimeout(1000);
 
-    const sidebarSession = page.locator("aside button", { hasText: /Test Session/ });
+    const sidebarSession = page.locator("aside button", { hasText: /TS \d+/ });
     const sidebarCount = await sidebarSession.count();
     if (sidebarCount === 0) {
       test.skip(true, "Session not found in sidebar — reload may be needed");

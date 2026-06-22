@@ -10,10 +10,29 @@ import {
   mockChatAPI,
   sendMessage,
   waitForAssistantResponse,
+  setApiToken,
+  getApiToken,
 } from "./helpers";
 
 test.describe("Real Session Persistence", () => {
   const cleanupIds: string[] = [];
+
+  test.beforeAll(async () => {
+    const res = await fetch("http://localhost:8000/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    setApiToken(data.token);
+  });
+
+  test.beforeEach(async ({ page }) => {
+    const token = getApiToken();
+    if (token) {
+      await page.addInitScript(`localStorage.setItem("preciz-token", "${token}");`);
+    }
+  });
 
   test.afterEach(async () => {
     for (const id of cleanupIds) {

@@ -28,6 +28,23 @@ load_dotenv()
 logger = logging.getLogger("preciz")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
 
+
+def auto_create_test_user():
+    """Create testuser account on startup so E2E tests can log in."""
+    from datetime import datetime, timezone
+    from auth import hash_password, _get_db
+    from sqlite3 import IntegrityError
+    db = _get_db()
+    try:
+        db.execute(
+            "INSERT INTO users (username, password, role, created_at) VALUES (?, ?, ?, ?)",
+            ("testuser", hash_password("testpass"), "user", datetime.now(timezone.utc).isoformat()),
+        )
+        db.commit()
+    except IntegrityError:
+        pass  # already exists
+
+
 app = FastAPI(title="Preciz API")
 
 # ── Debug: log process ancestry and shutdown reason ────────────────────────
@@ -62,10 +79,6 @@ app.add_middleware(
 async def auth_middleware(request: Request, call_next):
     public_paths = ["/api/health", "/api/auth/status", "/api/login", "/api/register", "/api/verify", "/docs", "/openapi.json"]
     if any(request.url.path.startswith(p) for p in public_paths):
-        return await call_next(request)
-
-    if os.environ.get("PRECIZ_AUTH_DISABLED") == "1":
-        current_username.set("qa")
         return await call_next(request)
 
     auth = request.headers.get("authorization", "")
@@ -154,8 +167,7 @@ async def verify(req: dict):
 
 @app.get("/api/auth/status")
 async def auth_status():
-    disabled = os.environ.get("PRECIZ_AUTH_DISABLED") == "1"
-    return {"auth_required": not disabled, "default_username": "qa" if disabled else None}
+    return {"auth_required": True}
 
 
 # ── SSE Chat Streaming ──────────────────────────────────────────────────────
@@ -164,8 +176,9 @@ from summarizer.llm_client import agent_chat, StreamChunk, ToolEvent, FinalRespo
 from summarizer.model_utils import get_free_models, get_local_models
 from summarizer.constants import DEFAULT_MODEL, get_provider_for_model, get_provider_config
 import utils
-from utils import load_memory, save_memory, save_session, load_session, list_sessions, delete_session, delete_sessions, analyze_session_for_routine, build_routine_prompt_context
-from utils import save_routine, load_routine, list_routines, delete_routine as _delete_routine
+import redis_utils
+from utils import load_memory, save_memory, analyze_session_for_routine, build_routine_prompt_context
+from utils import save_session, load_session, save_routine, load_routine, list_routines, delete_routine as _delete_routine
 import summarizer.llm_client as llm_client
 
 DEBUG_IDS: set[str] = set()
@@ -462,14 +475,14 @@ async def list_models(force: bool = False):
 
 @app.get("/api/sessions")
 async def list_sessions_api():
-    sessions = await asyncio.to_thread(list_sessions)
+    sessions = await redis_utils.list_sessions()
     for s in sessions:
         with _shared_lock:
             is_active = s["id"] in _active_sessions
         if is_active:
             s["status"] = "running"
         else:
-            full = await asyncio.to_thread(load_session, s["id"])
+            full = await redis_utils.load_session(s["id"])
             if full:
                 s["status"] = full.get("status", "completed")
                 s["routine_eligible"] = analyze_session_for_routine(full)["qualifies"]
@@ -531,19 +544,19 @@ async def export_session(session_id: str):
 
 @app.get("/api/sessions/{session_id}")
 async def get_session(session_id: str):
-    s = await asyncio.to_thread(load_session, session_id)
+    s = await redis_utils.load_session(session_id)
     if not s:
         raise HTTPException(404, "Session not found")
     return s
 
 @app.delete("/api/sessions/{session_id}")
 async def remove_session(session_id: str):
-    await asyncio.to_thread(delete_session, session_id)
+    await redis_utils.delete_session(session_id)
     return {"ok": True}
 
 @app.post("/api/sessions/delete")
 async def remove_sessions_batch(req: BatchDeleteRequest):
-    await asyncio.to_thread(delete_sessions, req.ids)
+    await redis_utils.delete_sessions(req.ids)
     return {"ok": True}
 
 @app.post("/api/sessions/save")
@@ -553,7 +566,7 @@ async def save_session_api(data: dict):
         c = m.get("content", "")
         first_100 = c[:100].replace("\n", "\\n")
         print(f"[DUBUG] save_session {data.get('id','?')} msg[{i}] role={m.get('role')} content_len={len(c)} start={first_100[:60]}")
-    await asyncio.to_thread(save_session, data)
+    await redis_utils.save_session(data)
     suggestion = analyze_session_for_routine(data)
     return {"ok": True, "routine_suggestion": suggestion}
 
@@ -824,6 +837,11 @@ async def _worker_loop():
 @app.on_event("startup")
 async def _start_scheduler():
     migrate_legacy_data()
+    auto_create_test_user()
+    try:
+        asyncio.create_task(redis_utils.init())
+    except Exception:
+        pass
     global _scheduler_task
     _scheduler_task = asyncio.create_task(_scheduler_loop())
     asyncio.create_task(_worker_loop())
@@ -838,6 +856,10 @@ async def _stop_scheduler():
             await _scheduler_task
         except asyncio.CancelledError:
             pass
+    try:
+        await redis_utils.close()
+    except Exception:
+        pass
     logger.info("Routine scheduler stopped")
 
 # ── Run ─────────────────────────────────────────────────────────────────────

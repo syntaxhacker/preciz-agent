@@ -1,12 +1,25 @@
-import { test, expect } from "./helpers";
-import { apiPost, apiDelete, makeTestSession, BASE_URL } from "./helpers";
+import { test, expect, apiPost, apiDelete, makeTestSession, BASE_URL, setApiToken, getApiToken } from "./helpers";
 
 test.setTimeout(60000);
 
 test.describe("Sidebar & Models", () => {
   const createdSessionIds: string[] = [];
 
+  test.beforeAll(async () => {
+    const res = await fetch("http://localhost:8000/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    setApiToken(data.token);
+  });
+
   test.beforeEach(async ({ page }) => {
+    const token = getApiToken();
+    if (token) {
+      await page.addInitScript(`localStorage.setItem("preciz-token", "${token}");`);
+    }
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.waitForSelector("select", { timeout: 15000 });
     await page.waitForSelector("input[type='text']", { timeout: 10000 });

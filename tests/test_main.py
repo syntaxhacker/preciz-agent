@@ -46,8 +46,8 @@ class TestSessions:
         assert loaded["title"] == "Test"
 
     def test_list_sessions(self):
-        save_session({"id": "x1", "title": "S1", "created": "", "updated": "2026-06-05", "messages": []})
-        save_session({"id": "x2", "title": "S2", "created": "", "updated": "2026-06-06", "messages": []})
+        save_session({"id": "x1", "title": "S1", "created": "2026-06-05", "updated": "2026-06-05", "messages": []})
+        save_session({"id": "x2", "title": "S2", "created": "2026-06-06", "updated": "2026-06-06", "messages": []})
         sessions = list_sessions()
         assert len(sessions) == 2
         assert sessions[0]["id"] == "x2"

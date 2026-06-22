@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from "./helpers";
+import { test, expect, API_URL, setApiToken, authHeaders } from "./helpers";
 
 // ── SSE Parser ─────────────────────────────────────────────────────────────
 
@@ -41,7 +41,7 @@ async function streamChat(
   try {
     const res = await fetch(`${API_URL}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         messages: [{ role: "user", content: message }],
         model: opts?.model,
@@ -85,6 +85,16 @@ async function streamChat(
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 test.describe("Real Web Search Tools", () => {
+  test.beforeAll(async () => {
+    const res = await fetch(`${API_URL}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    setApiToken(data.token);
+  });
+
   test("T1: SearXNG health check", async () => {
     test.setTimeout(180_000);
     const res = await fetch(`${API_URL}/api/health`);

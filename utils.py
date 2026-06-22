@@ -10,6 +10,10 @@ _BASE = os.path.dirname(os.path.abspath(__file__))
 _DATA_DIR = os.environ.get("PRECIZ_DATA_DIR", _BASE)
 current_username = contextvars.ContextVar('current_username', default=None)
 
+SESSIONS_DIR = None
+ROUTINES_DIR = None
+MEMORY_DIR = None
+
 
 def _user_data_dir(username=None):
     if username is None:
@@ -24,10 +28,14 @@ def memory_path(username=None):
 
 
 def sessions_dir(username=None):
+    if SESSIONS_DIR is not None:
+        return SESSIONS_DIR
     return os.path.join(_user_data_dir(username), "sessions/")
 
 
 def routines_dir(username=None):
+    if ROUTINES_DIR is not None:
+        return ROUTINES_DIR
     return os.path.join(_user_data_dir(username), "routines/")
 
 

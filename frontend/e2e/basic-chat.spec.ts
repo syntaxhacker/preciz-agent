@@ -1,18 +1,34 @@
 import {
   test,
   expect,
+  BASE_URL,
   waitForChatReady,
   sendMessage,
   collectConsoleErrors,
   mockChatAPI,
+  setApiToken,
 } from "./helpers";
 
 const SEND_BUTTON = () => ({ name: "Send" });
 
 test.describe("Basic Chat", () => {
+  let token: string;
+
+  test.beforeAll(async () => {
+    const res = await fetch("http://localhost:8000/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    token = data.token;
+    setApiToken(token);
+  });
+
   test.beforeEach(async ({ page }) => {
     await mockChatAPI(page);
-    await page.goto("http://localhost:3000", { waitUntil: "load" });
+    await page.addInitScript(`localStorage.setItem("preciz-token", "${token}");`);
+    await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
     await waitForChatReady(page);
   });
 

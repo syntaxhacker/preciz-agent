@@ -188,7 +188,6 @@ case "${1:-status}" in
   test)
     echo "Starting test environment with auth disabled..."
     export PRECIZ_DATA_DIR="/tmp/preciz-test-data-$$"
-    export PRECIZ_AUTH_DISABLED=1
     export PRECIZ_DEFAULT_USER=qa
     if [ "$PRECIZ_DATA_DIR" = "$(dirname "$(readlink -f "$0")")" ]; then
       echo "ERROR: PRECIZ_DATA_DIR same as project root! Aborting."

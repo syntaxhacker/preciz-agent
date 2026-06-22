@@ -3,6 +3,20 @@ import { test as base, expect, Page } from "@playwright/test";
 export const BASE_URL = "http://localhost:3000";
 export const API_URL = "http://127.0.0.1:8000";
 
+let API_TOKEN: string | null = null;
+
+export function setApiToken(token: string) {
+  API_TOKEN = token;
+}
+
+export function getApiToken() {
+  return API_TOKEN;
+}
+
+export function authHeaders(): Record<string, string> {
+  return API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : {};
+}
+
 // ── Page Helpers ──────────────────────────────────────────────────────────
 
 export async function waitForChatReady(page: Page) {
@@ -53,21 +67,26 @@ export async function waitForAssistantResponse(page: Page, timeout = 30000) {
 // ── API Helpers ───────────────────────────────────────────────────────────
 
 export async function apiGet(path: string) {
-  const res = await fetch(`${API_URL}${path}`);
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: { ...authHeaders() },
+  });
   return res;
 }
 
 export async function apiPost(path: string, body?: any) {
   const res = await fetch(`${API_URL}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: body ? JSON.stringify(body) : undefined,
   });
   return res;
 }
 
 export async function apiDelete(path: string) {
-  const res = await fetch(`${API_URL}${path}`, { method: "DELETE" });
+  const res = await fetch(`${API_URL}${path}`, {
+    method: "DELETE",
+    headers: { ...authHeaders() },
+  });
   return res;
 }
 
@@ -76,10 +95,10 @@ export async function apiDelete(path: string) {
 let sessionCounter = 0;
 export function makeTestSession() {
   sessionCounter++;
-  const id = `test-session-${Date.now()}-${sessionCounter}`;
+  const id = `ts-${Date.now()}-${sessionCounter}`;
   return {
     id,
-    title: `Test Session ${sessionCounter}`,
+    title: `TS ${sessionCounter}`,
     model: "openrouter/owl-alpha",
     created: new Date().toISOString(),
     updated: new Date().toISOString(),
@@ -98,6 +117,24 @@ export function makeTestRoutine() {
     prompt: `Summarize the latest news for test ${routineCounter}`,
     interval_minutes: 60,
   };
+}
+
+// ── Auth Helpers ────────────────────────────────────────────────────────────
+
+export async function loginAsTestUser(page: Page) {
+  const res = await fetch(`${API_URL}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "testuser", password: "testpass" }),
+  });
+  const data = await res.json();
+  const token = data.token;
+  setApiToken(token);
+
+  await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+  await page.evaluate((t: string) => {
+    localStorage.setItem("preciz-token", t);
+  }, token);
 }
 
 // ── Console Error Collector ───────────────────────────────────────────────
@@ -136,6 +173,7 @@ export async function createSessionWithMessages(request: any, messages: any[]) {
   const session = makeTestSession();
   session.messages = messages;
   const res = await request.post(`${API_URL}/api/sessions/save`, {
+    headers: { ...authHeaders() },
     data: session,
   });
   expect(res.status()).toBe(200);
@@ -150,6 +188,8 @@ export async function selectSession(page: Page, title: string) {
 }
 
 export async function deleteSessionViaAPI(request: any, id: string) {
-  const res = await request.delete(`${API_URL}/api/sessions/${id}`);
+  const res = await request.delete(`${API_URL}/api/sessions/${id}`, {
+    headers: { ...authHeaders() },
+  });
   expect(res.status()).toBe(200);
 }

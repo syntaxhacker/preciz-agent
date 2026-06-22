@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi.testclient import TestClient
 import utils
+import auth
 from api_server import app
 
 
@@ -14,6 +15,13 @@ from api_server import app
 def isolated_dirs(tmp_path):
     utils.SESSIONS_DIR = str(tmp_path / "sessions")
     utils.ROUTINES_DIR = str(tmp_path / "routines")
+
+
+@pytest.fixture(autouse=True)
+def auth_token():
+    token = auth.create_token("testuser", "user")
+    client.headers.update({"Authorization": f"Bearer {token}"})
+    return token
 
 
 client = TestClient(app)

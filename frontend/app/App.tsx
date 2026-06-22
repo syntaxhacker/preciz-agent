@@ -100,11 +100,6 @@ function AppInner() {
     let cancelled = false;
     fetchAuthStatus().then(status => {
       if (cancelled) return;
-      if (!status.auth_required) {
-        setAuth({ token: "disabled", username: status.default_username || "qa", role: "user" });
-        setAuthLoading(false);
-        return;
-      }
       const token = getToken();
       if (!token) {
         setAuthLoading(false);

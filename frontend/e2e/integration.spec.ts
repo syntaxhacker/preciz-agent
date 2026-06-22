@@ -8,10 +8,23 @@ import {
   mockChatAPI,
   collectConsoleErrors,
   deleteSessionViaAPI,
+  authHeaders,
+  setApiToken,
+  getApiToken,
 } from "./helpers";
 import type { APIRequestContext } from "@playwright/test";
 
 test.describe("Integration & API", () => {
+  test.beforeAll(async () => {
+    const res = await fetch("http://localhost:8000/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "testuser", password: "testpass" }),
+    });
+    const data = await res.json();
+    setApiToken(data.token);
+  });
+
   // ── Shared Helpers ──────────────────────────────────────────────────────
 
   async function parseSSE(text: string): Promise<any[]> {
@@ -28,6 +41,7 @@ test.describe("Integration & API", () => {
   async function createSessionViaAPI(request: APIRequestContext) {
     const session = makeTestSession();
     const res = await request.post(`${API_URL}/api/sessions/save`, {
+      headers: { ...authHeaders() },
       data: session,
     });
     expect(res.status()).toBe(200);
@@ -36,7 +50,10 @@ test.describe("Integration & API", () => {
 
   async function createRoutineViaAPI(request: APIRequestContext) {
     const data = makeTestRoutine();
-    const res = await request.post(`${API_URL}/api/routines`, { data });
+    const res = await request.post(`${API_URL}/api/routines`, {
+      headers: { ...authHeaders() },
+      data,
+    });
     expect(res.status()).toBe(200);
     const body = await res.json();
     return { id: body.id as string, data };
@@ -46,7 +63,9 @@ test.describe("Integration & API", () => {
     request: APIRequestContext,
     id: string,
   ) {
-    const res = await request.delete(`${API_URL}/api/routines/${id}`);
+    const res = await request.delete(`${API_URL}/api/routines/${id}`, {
+      headers: { ...authHeaders() },
+    });
     expect(res.status()).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
@@ -56,6 +75,10 @@ test.describe("Integration & API", () => {
 
   test.describe("UI", () => {
     test.beforeEach(async ({ page }) => {
+      const token = getApiToken();
+      if (token) {
+        await page.addInitScript(`localStorage.setItem("preciz-token", "${token}");`);
+      }
       await page.goto(BASE_URL, { waitUntil: "networkidle" });
     });
 
@@ -198,7 +221,7 @@ test.describe("Integration & API", () => {
         { role: "user", content: "Hello from test" },
         { role: "assistant", content: "Hi there! This is a test response." },
       ];
-      await request.post(`${API_URL}/api/sessions/save`, { data: session });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session });
 
       await page.goto(BASE_URL, { waitUntil: "networkidle" });
       await page.waitForSelector("textarea", { timeout: 15000 });
@@ -218,12 +241,12 @@ test.describe("Integration & API", () => {
       const session1 = await createSessionViaAPI(request);
       session1.title = "Session One";
       session1.messages = [{ role: "user", content: "First session message" }];
-      await request.post(`${API_URL}/api/sessions/save`, { data: session1 });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session1 });
 
       const session2 = await createSessionViaAPI(request);
       session2.title = "Session Two";
       session2.messages = [{ role: "user", content: "Second session message" }];
-      await request.post(`${API_URL}/api/sessions/save`, { data: session2 });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session2 });
 
       await page.goto(BASE_URL, { waitUntil: "networkidle" });
       await page.waitForSelector("textarea", { timeout: 15000 });
@@ -342,11 +365,11 @@ test.describe("Integration & API", () => {
 
       const session1 = await createSessionViaAPI(request);
       session1.title = "Active Session";
-      await request.post(`${API_URL}/api/sessions/save`, { data: session1 });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session1 });
 
       const session2 = await createSessionViaAPI(request);
       session2.title = "Other Session";
-      await request.post(`${API_URL}/api/sessions/save`, { data: session2 });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session2 });
 
       await page.goto(BASE_URL, { waitUntil: "networkidle" });
       await page.waitForSelector("textarea", { timeout: 15000 });
@@ -380,7 +403,7 @@ test.describe("Integration & API", () => {
         const s = await createSessionViaAPI(request);
         s.title = `Rapid Session ${i + 1}`;
         s.messages = [{ role: "user", content: `Message ${i + 1}` }];
-        await request.post(`${API_URL}/api/sessions/save`, { data: s });
+        await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: s });
         sessions.push(s);
       }
 
@@ -433,7 +456,7 @@ test.describe("Integration & API", () => {
       const errors = collectConsoleErrors(page);
       const session = await createSessionViaAPI(request);
       session.messages = [];
-      await request.post(`${API_URL}/api/sessions/save`, { data: session });
+      await request.post(`${API_URL}/api/sessions/save`, { headers: { ...authHeaders() }, data: session });
 
       await page.goto(BASE_URL, { waitUntil: "networkidle" });
       await page.waitForSelector("textarea", { timeout: 15000 });
@@ -469,6 +492,7 @@ test.describe("Integration & API", () => {
     async ({ request }) => {
       test.setTimeout(60000);
       const res = await request.post(`${API_URL}/api/chat`, {
+        headers: { ...authHeaders() },
         data: {
           messages: [{ role: "user", content: "hi" }],
           model: "openrouter/owl-alpha",
@@ -493,6 +517,7 @@ test.describe("Integration & API", () => {
     async ({ request }) => {
       test.setTimeout(60000);
       const res = await request.post(`${API_URL}/api/chat`, {
+        headers: { ...authHeaders() },
         data: {
           messages: [
             { role: "user", content: "search for AI news" },
@@ -559,6 +584,7 @@ test.describe("Integration & API", () => {
     // which will forward it to the backend. The backend should
     // reject this, and the proxy returns a synthetic SSE error.
     const res = await request.post(`${BASE_URL}/api/chat`, {
+      headers: { ...authHeaders() },
       data: {},
     });
     expect(res.status()).toBe(200);
@@ -583,7 +609,9 @@ test.describe("Integration & API", () => {
   // ── 5.5 GET /api/sessions ──────────────────────────────────────────────
 
   test("5.5 GET /api/sessions returns list", async ({ request }) => {
-    const res = await request.get(`${API_URL}/api/sessions`);
+    const res = await request.get(`${API_URL}/api/sessions`, {
+      headers: { ...authHeaders() },
+    });
     expect(res.status()).toBe(200);
     const body = await res.json();
     expect(body).toHaveProperty("sessions");
@@ -607,6 +635,7 @@ test.describe("Integration & API", () => {
     // Fetch non-existent session
     const notFound = await request.get(
       `${API_URL}/api/sessions/nonexistent-id-12345`,
+      { headers: { ...authHeaders() } },
     );
     expect(notFound.status()).toBe(404);
 
@@ -616,6 +645,7 @@ test.describe("Integration & API", () => {
     // Fetch by ID
     const found = await request.get(
       `${API_URL}/api/sessions/${session.id}`,
+      { headers: { ...authHeaders() } },
     );
     expect(found.status()).toBe(200);
     const body = await found.json();
@@ -636,7 +666,7 @@ test.describe("Integration & API", () => {
     // Save the session
     const saveRes = await request.post(
       `${API_URL}/api/sessions/save`,
-      { data: session },
+      { headers: { ...authHeaders() }, data: session },
     );
     expect(saveRes.status()).toBe(200);
     const saveBody = await saveRes.json();
@@ -645,6 +675,7 @@ test.describe("Integration & API", () => {
     // Fetch it back
     const fetchRes = await request.get(
       `${API_URL}/api/sessions/${session.id}`,
+      { headers: { ...authHeaders() } },
     );
     expect(fetchRes.status()).toBe(200);
     const fetchBody = await fetchRes.json();
@@ -664,6 +695,7 @@ test.describe("Integration & API", () => {
     // Delete it
     const delRes = await request.delete(
       `${API_URL}/api/sessions/${session.id}`,
+      { headers: { ...authHeaders() } },
     );
     expect(delRes.status()).toBe(200);
     const delBody = await delRes.json();
@@ -672,6 +704,7 @@ test.describe("Integration & API", () => {
     // Verify it's gone
     const afterDel = await request.get(
       `${API_URL}/api/sessions/${session.id}`,
+      { headers: { ...authHeaders() } },
     );
     expect(afterDel.status()).toBe(404);
   });
@@ -681,7 +714,9 @@ test.describe("Integration & API", () => {
   // ── 5.9 GET /api/routines ──────────────────────────────────────────────
 
   test("5.9 GET /api/routines returns list", async ({ request }) => {
-    const res = await request.get(`${API_URL}/api/routines`);
+    const res = await request.get(`${API_URL}/api/routines`, {
+      headers: { ...authHeaders() },
+    });
     expect(res.status()).toBe(200);
     const body = await res.json();
     expect(body).toHaveProperty("routines");
@@ -696,7 +731,9 @@ test.describe("Integration & API", () => {
     const { id, data } = await createRoutineViaAPI(request);
 
     // Verify the created routine appears in the list
-    const listRes = await request.get(`${API_URL}/api/routines`);
+    const listRes = await request.get(`${API_URL}/api/routines`, {
+      headers: { ...authHeaders() },
+    });
     expect(listRes.status()).toBe(200);
     const listBody = await listRes.json();
     const found = listBody.routines.find((r: any) => r.id === id);
@@ -721,7 +758,7 @@ test.describe("Integration & API", () => {
       // Run the routine (synchronous — returns when execution completes)
       const runRes = await request.post(
         `${API_URL}/api/routines/${id}/run`,
-        { data: {} },
+        { headers: { ...authHeaders() }, data: {} },
       );
       expect(runRes.status()).toBe(200);
       const runBody = await runRes.json();
@@ -731,6 +768,7 @@ test.describe("Integration & API", () => {
       // Verify last_run is now set
       const checkRes = await request.get(
         `${API_URL}/api/routines`,
+        { headers: { ...authHeaders() } },
       );
       const checkBody = await checkRes.json();
       const found = checkBody.routines.find((r: any) => r.id === id);
@@ -751,13 +789,16 @@ test.describe("Integration & API", () => {
     // Delete it
     const delRes = await request.delete(
       `${API_URL}/api/routines/${id}`,
+      { headers: { ...authHeaders() } },
     );
     expect(delRes.status()).toBe(200);
     const delBody = await delRes.json();
     expect(delBody.ok).toBe(true);
 
     // Verify it's gone from the list
-    const listRes = await request.get(`${API_URL}/api/routines`);
+    const listRes = await request.get(`${API_URL}/api/routines`, {
+      headers: { ...authHeaders() },
+    });
     expect(listRes.status()).toBe(200);
     const listBody = await listRes.json();
     const found = listBody.routines.find((r: any) => r.id === id);
