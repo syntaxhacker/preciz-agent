@@ -30,5 +30,25 @@ indmoney_tokens/
 reddit_creds/
 test-results/
 
+# SQLite database (contains user credentials)
+preciz.db
+preciz.db-shm
+preciz.db-wal
+
+# Per-user runtime data
+data/
+data/**/memory/
+data/**/sessions/
+data/**/routines/
+data/**/reddit_creds/
+data/**/indmoney_tokens/
+
 # Auto-generated files
 frontend/next-env.d.ts
+
+# Unrelated / personal files
+jobs.csv
+products.csv
+my_subreddits.txt
+my_subreddits copy.txt
+scrape_olx.py
