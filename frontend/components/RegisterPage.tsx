@@ -36,96 +36,192 @@ export default function RegisterPage({ onLogin, onSwitchToLogin }: Props) {
     <div style={{
       display: "flex", alignItems: "center", justifyContent: "center",
       minHeight: "100vh",
-      background: "var(--background, #0f0f0f)",
-      fontFamily: "sans-serif",
+      background: "var(--background)",
+      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
     }}>
       <form onSubmit={handleSubmit} style={{
-        background: "var(--sidebar-bg, #1a1a1a)", padding: "40px 36px", borderRadius: 12,
-        width: 360, display: "flex", flexDirection: "column", gap: 20,
-        border: "1px solid var(--border, #2a2a2a)",
+        background: "var(--sidebar)",
+        padding: "44px 36px 36px",
+        borderRadius: 16,
+        width: 380,
+        display: "flex", flexDirection: "column", gap: 22,
+        border: "1px solid var(--sidebar-border)",
+        boxShadow: "var(--shadow-card)",
+        animation: "fade-up 0.3s cubic-bezier(0.22, 1, 0.36, 1) both",
       }}>
         <div style={{ textAlign: "center", marginBottom: 4 }}>
           <div style={{
-            width: 44, height: 44, borderRadius: 12,
-            background: "var(--foreground, #e0e0e0)",
+            width: 48, height: 48, borderRadius: 14,
+            background: "var(--secondary)",
             display: "flex", alignItems: "center", justifyContent: "center",
-            margin: "0 auto 16px", fontSize: 20, fontWeight: 700, color: "var(--background, #0f0f0f)",
+            margin: "0 auto 18px", fontSize: 22, fontWeight: 700,
+            color: "var(--foreground)",
           }}>
             P
           </div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: "var(--foreground, #e0e0e0)" }}>
+          <h1 style={{
+            margin: 0, fontSize: 24, fontWeight: 700,
+            letterSpacing: "-0.025em",
+            color: "var(--foreground)",
+          }}>
             Create account
           </h1>
-          <p style={{ margin: "6px 0 0", color: "var(--muted, #888)", fontSize: 14, fontWeight: 400 }}>
+          <p style={{
+            margin: "8px 0 0",
+            color: "var(--muted-foreground)",
+            fontSize: 14, fontWeight: 400,
+          }}>
             Get started with Preciz
           </p>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label style={{ fontSize: 12, fontWeight: 500, color: "var(--muted, #888)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label style={{
+            fontSize: 11, fontWeight: 500,
+            color: "var(--muted-foreground)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}>
             Username
           </label>
           <input
-            value={username} onChange={e => setUsername(e.target.value)}
-            placeholder="Choose a username" required
+            value={username}
+            onChange={e => setUsername(e.target.value)}
+            placeholder="Choose a username"
+            required
             style={{
-              padding: "11px 13px", borderRadius: 8, border: "1px solid #555",
-              background: "#222", color: "inherit", fontSize: 14, outline: "none",
+              padding: "11px 13px", borderRadius: 10,
+              border: "1px solid var(--border)",
+              background: "var(--background)",
+              color: "var(--foreground)",
+              fontSize: 14, outline: "none",
+              transition: "border-color 0.15s, box-shadow 0.15s",
             }}
-            onFocus={e => { e.target.style.borderColor = "#888"; }}
-            onBlur={e => { e.target.style.borderColor = "#555"; }}
+            onFocus={e => {
+              e.target.style.borderColor = "var(--ring)";
+              e.target.style.boxShadow = "0 0 0 3px oklch(0.55 0.12 250 / 0.15)";
+            }}
+            onBlur={e => {
+              e.target.style.borderColor = "var(--border)";
+              e.target.style.boxShadow = "none";
+            }}
           />
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label style={{ fontSize: 12, fontWeight: 500, color: "var(--muted, #888)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label style={{
+            fontSize: 11, fontWeight: 500,
+            color: "var(--muted-foreground)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}>
             Password
           </label>
           <input
-            type="password" value={password} onChange={e => setPassword(e.target.value)}
-            placeholder="Create a password" required
+            type="password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            placeholder="Create a password"
+            required
             style={{
-              padding: "11px 13px", borderRadius: 8, border: "1px solid #555",
-              background: "#222", color: "inherit", fontSize: 14, outline: "none",
+              padding: "11px 13px", borderRadius: 10,
+              border: "1px solid var(--border)",
+              background: "var(--background)",
+              color: "var(--foreground)",
+              fontSize: 14, outline: "none",
+              transition: "border-color 0.15s, box-shadow 0.15s",
             }}
-            onFocus={e => { e.target.style.borderColor = "#888"; }}
-            onBlur={e => { e.target.style.borderColor = "#555"; }}
+            onFocus={e => {
+              e.target.style.borderColor = "var(--ring)";
+              e.target.style.boxShadow = "0 0 0 3px oklch(0.55 0.12 250 / 0.15)";
+            }}
+            onBlur={e => {
+              e.target.style.borderColor = "var(--border)";
+              e.target.style.boxShadow = "none";
+            }}
           />
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label style={{ fontSize: 12, fontWeight: 500, color: "var(--muted, #888)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label style={{
+            fontSize: 11, fontWeight: 500,
+            color: "var(--muted-foreground)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}>
             Confirm Password
           </label>
           <input
-            type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)}
-            placeholder="Confirm your password" required
+            type="password"
+            value={confirmPassword}
+            onChange={e => setConfirmPassword(e.target.value)}
+            placeholder="Confirm your password"
+            required
             style={{
-              padding: "11px 13px", borderRadius: 8, border: "1px solid #555",
-              background: "#222", color: "inherit", fontSize: 14, outline: "none",
+              padding: "11px 13px", borderRadius: 10,
+              border: "1px solid var(--border)",
+              background: "var(--background)",
+              color: "var(--foreground)",
+              fontSize: 14, outline: "none",
+              transition: "border-color 0.15s, box-shadow 0.15s",
             }}
-            onFocus={e => { e.target.style.borderColor = "#888"; }}
-            onBlur={e => { e.target.style.borderColor = "#555"; }}
+            onFocus={e => {
+              e.target.style.borderColor = "var(--ring)";
+              e.target.style.boxShadow = "0 0 0 3px oklch(0.55 0.12 250 / 0.15)";
+            }}
+            onBlur={e => {
+              e.target.style.borderColor = "var(--border)";
+              e.target.style.boxShadow = "none";
+            }}
           />
         </div>
 
-        {error && <p style={{ color: "var(--destructive, #e5484d)", fontSize: 13, margin: 0 }}>{error}</p>}
+        {error && (
+          <p style={{
+            color: "var(--destructive)",
+            fontSize: 13, margin: 0,
+            padding: "10px 12px",
+            background: "oklch(0.7 0.15 25 / 0.1)",
+            borderRadius: 8,
+            border: "1px solid oklch(0.7 0.15 25 / 0.2)",
+          }}>
+            {error}
+          </p>
+        )}
 
         <button type="submit" disabled={loading} style={{
-          padding: "11px 0", borderRadius: 8, border: "none",
+          padding: "12px 0", borderRadius: 10, border: "none",
           cursor: loading ? "not-allowed" : "pointer",
-          background: loading ? "#555" : "var(--accent, #3b82f6)",
+          background: loading ? "var(--secondary)" : "#3b82f6",
           color: "#fff", fontWeight: 600, fontSize: 14,
-        }}>
+          transition: "background 0.15s, transform 0.1s",
+          marginTop: 4,
+        }}
+          onMouseEnter={e => {
+            if (!loading) (e.target as HTMLButtonElement).style.background = "#2563eb";
+          }}
+          onMouseLeave={e => {
+            if (!loading) (e.target as HTMLButtonElement).style.background = "#3b82f6";
+          }}
+          onMouseDown={e => {
+            if (!loading) (e.target as HTMLButtonElement).style.background = "#1d4ed8";
+          }}
+          onMouseUp={e => {
+            if (!loading) (e.target as HTMLButtonElement).style.background = "#2563eb";
+          }}
+        >
           {loading ? "Creating account..." : "Create account"}
         </button>
 
-        <div style={{ textAlign: "center", marginTop: 4 }}>
+        <div style={{ textAlign: "center", marginTop: 2 }}>
           <button type="button" onClick={onSwitchToLogin} style={{
-            background: "none", border: "none", color: "var(--muted, #888)", cursor: "pointer",
-            fontSize: 13, padding: 0, textDecoration: "none",
+            background: "none", border: "none",
+            color: "var(--muted-foreground)",
+            cursor: "pointer",
+            fontSize: 13, padding: 0,
           }}>
-            Already have an account? <span style={{ color: "var(--accent, #3b82f6)" }}>Sign in</span>
+            Already have an account?{" "}
+            <span style={{ color: "#3b82f6", fontWeight: 500 }}>Sign in</span>
           </button>
         </div>
       </form>
