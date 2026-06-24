@@ -361,17 +361,25 @@ class TestHeaderGeneration:
 
     def test_urls_mode_header(self):
         """urls mode with query should show 🔍 prefix."""
-        # This is tested via _generate_one_shot's header logic
-        from summarizer.llm_client import _generate_one_shot
-        posts = [{"title": "Test", "score": 0, "num_comments": 0, "comments": [],
-                  "author": "u1"}]
-        with patch("summarizer.llm_client._call_llm") as mock_call:
-            mock_call.return_value = "report"
-            # patch GENERIC_REPORT_USER at its actual location
-            with patch("summarizer.prompts.GENERIC_REPORT_USER") as mock_gr:
-                mock_gr.format.return_value = "formatted"
-                _generate_one_shot(
-                    posts, "test", "7d", "model", {"mode": "one_shot", "max_tokens": 4000},
-                    mode="urls", query="test query",
-                )
-                mock_gr.format.assert_called_once()
+        from summarizer.llm_client import _build_report_header
+        header = _build_report_header("urls", "test", "test query", None)
+        assert "🔍" in header
+        assert "test query" in header
+
+    def test_webnews_mode_header(self):
+        from summarizer.llm_client import _build_report_header
+        header = _build_report_header("webnews", "news", "RBI policy", None)
+        assert "🌐" in header
+        assert "RBI policy" in header
+
+    def test_multi_mode_header(self):
+        from summarizer.llm_client import _build_report_header
+        header = _build_report_header("multi", "wsb", None, "wsb,stocks")
+        assert "📊" in header
+        assert "r/wsb" in header
+        assert "r/stocks" in header
+
+    def test_top_mode_header(self):
+        from summarizer.llm_client import _build_report_header
+        header = _build_report_header("top", "wallstreetbets", None, None)
+        assert header == "r/wallstreetbets"
