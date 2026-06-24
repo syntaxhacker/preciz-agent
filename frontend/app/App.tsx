@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo, Suspense, lazy } from "react";
+import React, { useCallback, useEffect, useState, useMemo, Suspense, lazy } from "react";
 import { HashRouter, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "@/components/Sidebar";
 import ChatContainer from "@/components/ChatContainer";
@@ -35,22 +35,22 @@ function AppInner() {
   const [showRegister, setShowRegister] = useState(false);
   const [authLoading, setAuthLoading] = useState(!!getToken());
 
-  const handleModelChange = (m: string) => {
+  const handleModelChange = useCallback((m: string) => {
     setModel(m);
     localStorage.setItem("preciz-model", m);
-  };
+  }, []);
 
-  const handleLogin = (token: string, username: string, role: string) => {
+  const handleLogin = useCallback((token: string, username: string, role: string) => {
     setToken(token);
     setAuth({ token, username, role });
     setShowRegister(false);
-  };
+  }, []);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     clearToken();
     setAuth(null);
     navigate("/chat", { replace: true });
-  };
+  }, [navigate]);
 
   const tab = location.pathname === "/routines" ? "routines" as const : location.pathname === "/settings" ? "settings" as const : "chat" as const;
   const sessionId = searchParams.get("s");
@@ -303,7 +303,7 @@ function AppInner() {
   );
 }
 
-function HealthDot({ ok, label }: { ok: boolean | null; label: string }) {
+const HealthDot = React.memo(function HealthDot({ ok, label }: { ok: boolean | null; label: string }) {
   return (
     <span style={{ display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.7rem", color: "var(--muted-foreground)" }}>
       <span
@@ -316,9 +316,9 @@ function HealthDot({ ok, label }: { ok: boolean | null; label: string }) {
       {label}
     </span>
   );
-}
+});
 
-function TabButton({ active, to, children }: { active: boolean; to: string; children: React.ReactNode }) {
+const TabButton = React.memo(function TabButton({ active, to, children }: { active: boolean; to: string; children: React.ReactNode }) {
   return (
     <Link
       to={`${to}${window.location.search}`}
@@ -342,7 +342,7 @@ function TabButton({ active, to, children }: { active: boolean; to: string; chil
       {children}
     </Link>
   );
-}
+});
 
 export default function App() {
   return (

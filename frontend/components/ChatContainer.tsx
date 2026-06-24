@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import ChatMessage from "./ChatMessage";
@@ -239,7 +239,7 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
   );
 }
 
-function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
+const ChatInput = React.memo(function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
   isLoading: boolean;
   apiOk: boolean | null | undefined;
   model: string;
@@ -314,4 +314,4 @@ function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
       </div>
     </div>
   );
-}
+});
