@@ -217,7 +217,7 @@ export default function Settings() {
   };
 
   return (
-    <div style={{ padding: "1.5rem 2rem", maxWidth: "40rem" }}>
+    <div style={{ padding: "1.5rem 2rem", maxWidth: "40rem", overflowY: "auto", height: "100%" }}>
       <h2 style={{ fontSize: "1.1rem", fontWeight: 600, margin: "0 0 1.5rem", color: "var(--foreground)" }}>
         Settings
       </h2>
