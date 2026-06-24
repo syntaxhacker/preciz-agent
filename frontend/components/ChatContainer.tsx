@@ -8,6 +8,7 @@ import Greeting from "./Greeting";
 import Suggestions from "./Suggestions";
 import { getUserId, getToken } from "@/lib/api";
 import type { UIMessage } from "ai";
+import { CHAT_INPUT_MAX_HEIGHT } from "@/lib/constants";
 
 interface Props {
   sessionId?: string | null;
@@ -253,7 +254,7 @@ const ChatInput = React.memo(function ChatInput({ isLoading, apiOk, model, onSen
     const el = textareaRef.current;
     if (el) {
       el.style.height = "auto";
-      el.style.height = Math.min(el.scrollHeight, 192) + "px";
+      el.style.height = Math.min(el.scrollHeight, CHAT_INPUT_MAX_HEIGHT) + "px";
     }
   };
 

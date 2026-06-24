@@ -10,6 +10,7 @@ import Shimmer from "./Shimmer";
 import React, { useState, useMemo } from "react";
 import { TOOL_ICONS } from "./ToolIcons";
 import { TOOL_LABEL, TOOL_ACCENT } from "../types";
+import { MAX_OUTPUT_PREVIEW } from "@/lib/constants";
 
 const remarkPlugins = [remarkGfm];
 const rehypePlugins = [rehypeHighlight, rehypeRaw];
@@ -138,7 +139,7 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
               <h4 style={{ fontSize: "0.6rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: isError ? "var(--destructive)" : "var(--muted-foreground)", margin: "0 0 0.35rem 0" }}>{isError ? "Error" : "Result"}</h4>
               <div style={{ background: isError ? "oklch(0.7 0.15 25 / 0.08)" : "var(--background)", padding: "0.4rem 0.6rem", borderRadius: "var(--radius)", fontSize: "0.68rem", overflow: "auto", lineHeight: 1.6, color: isError ? "var(--destructive)" : "var(--foreground)" }}>
                 <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.68rem" }}>
-                  <ReactMarkdown components={baseComponents} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{displayOutput.length > 2000 ? displayOutput.slice(0, 2000) + "\n\n*...truncated*" : displayOutput}</ReactMarkdown>
+                  <ReactMarkdown components={baseComponents} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{displayOutput.length > MAX_OUTPUT_PREVIEW ? displayOutput.slice(0, MAX_OUTPUT_PREVIEW) + "\n\n*...truncated*" : displayOutput}</ReactMarkdown>
                 </div>
               </div>
             </div>

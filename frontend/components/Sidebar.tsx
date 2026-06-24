@@ -4,20 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { fetchModels, fetchSessions, deleteSession, deleteSessions, createRoutine, suggestRoutinePrompt } from "@/lib/api";
 import type { ModelInfo, SessionSummary } from "@/types";
 import { Trash2, RefreshCw, Plus, MessageSquare } from "lucide-react";
-
-function timeAgo(iso: string): string {
-  const now = Date.now();
-  const then = new Date(iso).getTime();
-  const diff = now - then;
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+import { timeAgo, MAX_TITLE_LEN, SIDEBAR_WIDTH, BORDER_SECTION } from "@/lib/constants";
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -118,13 +105,13 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
   return (
     <aside
       style={{
-        width: "18rem",
-        minWidth: "18rem",
+        width: SIDEBAR_WIDTH,
+        minWidth: SIDEBAR_WIDTH,
         height: "100%",
         background: "var(--sidebar)",
         display: "flex",
         flexDirection: "column",
-        borderRight: `1px solid var(--sidebar-border)`,
+        borderRight: BORDER_SECTION,
         overflow: "hidden",
       }}
     >
@@ -132,7 +119,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
       <div
         style={{
           padding: "0.75rem 1rem 0.5rem",
-          borderBottom: `1px solid var(--sidebar-border)`,
+          borderBottom: BORDER_SECTION,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -397,7 +384,7 @@ export default function Sidebar({ onNewChat, onSelectSession, currentSessionId, 
               >
                 <span style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
                   <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
-                  {s.title.slice(0, 40)}{s.title.length > 40 ? "..." : ""}
+                  {s.title.slice(0, MAX_TITLE_LEN)}{s.title.length > MAX_TITLE_LEN ? "..." : ""}
                 </span>
                 <span style={{ display: "block", fontSize: "0.6rem", color: "var(--sidebar-muted)", marginTop: "0.15rem", opacity: 0.7 }}>
                   {timeAgo(s.updated || s.created)}
