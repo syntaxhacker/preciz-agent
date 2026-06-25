@@ -30,6 +30,11 @@ class Preciz:
                 text += event.text
         return text
 
+    def ask_json(self, messages: list, model: str | None = None) -> dict:
+        """Send messages with system prompt, get parsed JSON response."""
+        from summarizer.llm_client import _call_llm_json
+        return _call_llm_json(messages, model=model or self.model)
+
     def ask_stream(self, query: str) -> Generator:
         messages = [{"role": "user", "content": query}]
         yield from self.chat_stream(messages)
