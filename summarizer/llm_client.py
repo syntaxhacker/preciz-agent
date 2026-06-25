@@ -152,12 +152,11 @@ def _stream_agent_round(messages, model, max_tokens):
 def _call_llm_json(messages, model):
     client = get_client(model)
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
+    kwargs = dict(model=model, messages=messages, temperature=0.3, max_tokens=8000)
+    # Some models don't support response_format; try without it first
     for attempt in range(_MAX_RETRIES):
         try:
-            response = client.chat.completions.create(
-                model=model, messages=messages, temperature=0.3,
-                max_tokens=8000, response_format={"type": "json_object"},
-            )
+            response = client.chat.completions.create(**kwargs)
             if hasattr(response, "error") and response.error:
                 if attempt < _MAX_RETRIES - 1:
                     time.sleep(2 ** attempt)
@@ -169,14 +168,16 @@ def _call_llm_json(messages, model):
                     time.sleep(2 ** attempt)
                     continue
                 raise RuntimeError("Model returned null content")
-            return json.loads(content)
+            data = json.loads(_strip_code_fences(content))
+            _attach_usage(data, response)
+            return data
         except json.JSONDecodeError:
             if attempt < _MAX_RETRIES - 1:
                 time.sleep(2 ** attempt)
                 continue
             try:
                 content = _call_llm(messages, model, max_tokens=8000)
-                return json.loads(content)
+                return json.loads(_strip_code_fences(content))
             except Exception:
                 return {"summaries": []}
         except Exception:
@@ -185,10 +186,35 @@ def _call_llm_json(messages, model):
                 continue
             try:
                 content = _call_llm(messages, model, max_tokens=8000)
-                return json.loads(content)
+                return json.loads(_strip_code_fences(content))
             except Exception:
                 return {"summaries": []}
     raise RuntimeError("Max retries exceeded")
+
+
+def _attach_usage(data: dict, response):
+    """Attach token usage to the returned data dict if available."""
+    try:
+        usage = response.usage
+        if usage:
+            data["_usage"] = {
+                "prompt_tokens": usage.prompt_tokens or 0,
+                "completion_tokens": usage.completion_tokens or 0,
+                "total_tokens": usage.total_tokens or (usage.prompt_tokens or 0) + (usage.completion_tokens or 0),
+            }
+    except Exception:
+        pass
+
+
+def _strip_code_fences(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
 
 
 @dataclass
