@@ -293,6 +293,7 @@ const ChatInput = React.memo(function ChatInput({ isLoading, apiOk, model, onSen
           placeholder={apiOk === false ? "Server offline..." : "What would you like to know?"}
           disabled={isLoading || apiOk === false}
           rows={1}
+          autoFocus
           style={{ width: "100%", padding: "0.75rem 0.875rem", border: "none", background: "transparent", color: "var(--foreground)", fontSize: "0.875rem", lineHeight: 1.5, outline: "none", resize: "none", minHeight: "2.5rem", maxHeight: "12rem", fontFamily: "inherit" }}
         />
         <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", padding: "0 0.5rem 0.5rem" }}>
