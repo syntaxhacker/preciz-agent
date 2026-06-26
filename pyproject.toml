@@ -35,6 +35,9 @@ preciz = "preciz.cli:main"
 [tool.setuptools.packages.find]
 include = ["preciz*", "summarizer*", "fetcher*"]
 
+[tool.setuptools]
+py-modules = ["utils"]
+
 [tool.setuptools.package-data]
 "*" = ["*.json", "*.txt"]
 
