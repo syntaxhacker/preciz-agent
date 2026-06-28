@@ -10,6 +10,10 @@ import Shimmer from "./Shimmer";
 import React, { useState, useMemo } from "react";
 import { TOOL_ICONS } from "./ToolIcons";
 import { TOOL_LABEL, TOOL_ACCENT } from "../types";
+import { MAX_OUTPUT_PREVIEW } from "@/lib/constants";
+
+const remarkPlugins = [remarkGfm];
+const rehypePlugins = [rehypeHighlight, rehypeRaw];
 
 const baseComponents: Parameters<typeof ReactMarkdown>[0]["components"] = {
   code({ className, children, ...props }) {
@@ -135,7 +139,7 @@ const ToolPart = React.memo(function ToolPart({ p }: { p: any }) {
               <h4 style={{ fontSize: "0.6rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: isError ? "var(--destructive)" : "var(--muted-foreground)", margin: "0 0 0.35rem 0" }}>{isError ? "Error" : "Result"}</h4>
               <div style={{ background: isError ? "oklch(0.7 0.15 25 / 0.08)" : "var(--background)", padding: "0.4rem 0.6rem", borderRadius: "var(--radius)", fontSize: "0.68rem", overflow: "auto", lineHeight: 1.6, color: isError ? "var(--destructive)" : "var(--foreground)" }}>
                 <div className="markdown-content" onClick={handleSourceClick} style={{ fontSize: "0.68rem" }}>
-                  <ReactMarkdown components={baseComponents} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{displayOutput.length > 2000 ? displayOutput.slice(0, 2000) + "\n\n*...truncated*" : displayOutput}</ReactMarkdown>
+                  <ReactMarkdown components={baseComponents} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{displayOutput.length > MAX_OUTPUT_PREVIEW ? displayOutput.slice(0, MAX_OUTPUT_PREVIEW) + "\n\n*...truncated*" : displayOutput}</ReactMarkdown>
                 </div>
               </div>
             </div>
@@ -172,10 +176,10 @@ function MessageEditor({ initialText, onSubmit, onCancel }: { initialText: strin
 export default React.memo(function ChatMessage({ msg, isLoading, index, isEditing, onEdit, onEditSubmit, onEditCancel, onShowMermaid }: Props) {
   const isUser = msg.role === "user";
   const isAssistant = msg.role === "assistant";
-  const rawText = textContent(msg);
+  const rawText = useMemo(() => textContent(msg), [msg.parts]);
   // Skip expensive citation regex during streaming — only format after done
-  const text = isLoading ? stripSuggestions(rawText) : formatCitations(stripSuggestions(rawText));
-  const tools = msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-"));
+  const text = useMemo(() => isLoading ? stripSuggestions(rawText) : formatCitations(stripSuggestions(rawText)), [rawText, isLoading]);
+  const tools = useMemo(() => msg.parts.filter((p) => p.type === "dynamic-tool" || p.type.startsWith("tool-")), [msg.parts]);
   const hasTools = tools.length > 0;
   const isThinking = isAssistant && isLoading && !text && !hasTools;
   const isSynthesizing = isAssistant && isLoading && hasTools && !text;
@@ -212,21 +216,20 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
 
   // User message
   if (isUser) {
-    const msgText = textContent(msg);
     return (
       <div className="message-fade-in" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: "0.4rem" }}>
           <div style={{ maxWidth: "min(80%, 56ch)", overflow: "hidden", overflowWrap: "break-word", borderRadius: "1rem 1rem 0.25rem 1rem", border: `1px solid oklch(1 0 0 / 0.06)`, background: isEditing ? "var(--card)" : "var(--secondary)", padding: isEditing ? "0.25rem" : "0.5rem 0.875rem", boxShadow: isEditing ? "var(--shadow-composer-focus)" : "var(--shadow-card)", transition: "background 0.2s, box-shadow 0.2s" }}>
             {isEditing ? (
-              <MessageEditor key={msgText} initialText={msgText} onSubmit={(trimmed) => { if (index !== undefined) onEditSubmit?.(index, trimmed); }} onCancel={() => onEditCancel?.()} />
+              <MessageEditor key={rawText} initialText={rawText} onSubmit={(trimmed) => { if (index !== undefined) onEditSubmit?.(index, trimmed); }} onCancel={() => onEditCancel?.()} />
             ) : (
               <div className="markdown-content" onClick={handleSourceClick}>
-                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text?.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{text?.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown>
               </div>
             )}
           </div>
           {!isEditing && onEdit && index !== undefined && !isLoading && (
-            <button onClick={(e) => { e.stopPropagation(); onEdit(index, msgText); }} title="Edit message" style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--muted)", border: `1px solid var(--border)`, borderRadius: "var(--radius)", color: "var(--muted-foreground)", cursor: "pointer", opacity: 0.5, transition: "opacity 0.15s, background 0.15s", flexShrink: 0, marginTop: "0.15rem" }} onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; e.currentTarget.style.background = "var(--secondary)"; }} onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.5"; e.currentTarget.style.background = "var(--muted)"; }}>
+            <button onClick={(e) => { e.stopPropagation(); onEdit(index, rawText); }} title="Edit message" style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--muted)", border: `1px solid var(--border)`, borderRadius: "var(--radius)", color: "var(--muted-foreground)", cursor: "pointer", opacity: 0.5, transition: "opacity 0.15s, background 0.15s", flexShrink: 0, marginTop: "0.15rem" }} onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; e.currentTarget.style.background = "var(--secondary)"; }} onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.5"; e.currentTarget.style.background = "var(--muted)"; }}>
               <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" /><path strokeLinecap="round" strokeLinejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
             </button>
           )}
@@ -246,7 +249,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
           </div>
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {tools.map((p: any, i) => <ToolPart key={p.toolCallId ?? i} p={p} />)}
-            {!hasTools && text && <div className="markdown-content" onClick={handleSourceClick}><ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown></div>}
+            {!hasTools && text && <div className="markdown-content" onClick={handleSourceClick}><ReactMarkdown components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").replace(/<tool=.*?>[\s\S]*?(?:<\/tool>|$)/g, "")}</ReactMarkdown></div>}
             {!hasTools && !text && <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", fontStyle: "italic" }}>Tool result unavailable</div>}
           </div>
         </div>
@@ -276,7 +279,7 @@ export default React.memo(function ChatMessage({ msg, isLoading, index, isEditin
               {isLoading ? (
                 <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65, fontSize: "0.85rem", wordBreak: "break-word" }}>{sanitizedText}</div>
               ) : (
-                <ReactMarkdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight, rehypeRaw]}>{sanitizedText}</ReactMarkdown>
+                <ReactMarkdown components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>{sanitizedText}</ReactMarkdown>
               )}
             </div>
           )}

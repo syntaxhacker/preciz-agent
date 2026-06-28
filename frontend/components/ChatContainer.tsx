@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import ChatMessage from "./ChatMessage";
@@ -8,6 +8,7 @@ import Greeting from "./Greeting";
 import Suggestions from "./Suggestions";
 import { getUserId, getToken } from "@/lib/api";
 import type { UIMessage } from "ai";
+import { CHAT_INPUT_MAX_HEIGHT } from "@/lib/constants";
 
 interface Props {
   sessionId?: string | null;
@@ -239,7 +240,7 @@ export default function ChatContainer({ sessionId, model, pendingRoutinePrompt, 
   );
 }
 
-function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
+const ChatInput = React.memo(function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
   isLoading: boolean;
   apiOk: boolean | null | undefined;
   model: string;
@@ -253,7 +254,7 @@ function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
     const el = textareaRef.current;
     if (el) {
       el.style.height = "auto";
-      el.style.height = Math.min(el.scrollHeight, 192) + "px";
+      el.style.height = Math.min(el.scrollHeight, CHAT_INPUT_MAX_HEIGHT) + "px";
     }
   };
 
@@ -292,6 +293,7 @@ function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
           placeholder={apiOk === false ? "Server offline..." : "What would you like to know?"}
           disabled={isLoading || apiOk === false}
           rows={1}
+          autoFocus
           style={{ width: "100%", padding: "0.75rem 0.875rem", border: "none", background: "transparent", color: "var(--foreground)", fontSize: "0.875rem", lineHeight: 1.5, outline: "none", resize: "none", minHeight: "2.5rem", maxHeight: "12rem", fontFamily: "inherit" }}
         />
         <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", padding: "0 0.5rem 0.5rem" }}>
@@ -314,4 +316,4 @@ function ChatInput({ isLoading, apiOk, model, onSend, onCheckApi }: {
       </div>
     </div>
   );
-}
+});

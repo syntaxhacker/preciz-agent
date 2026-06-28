@@ -1,6 +1,8 @@
 "use client";
 
-export default function Greeting() {
+import React from "react";
+
+export default React.memo(function Greeting() {
   return (
     <div
       style={{
@@ -36,4 +38,4 @@ export default function Greeting() {
       </p>
     </div>
   );
-}
+});

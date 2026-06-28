@@ -4,40 +4,12 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { fetchRoutines, createRoutine, deleteRoutine, runRoutine, updateRoutine } from "@/lib/api";
 import type { Routine } from "@/types";
+import { timeAgo, fmtInterval, fmtNextRun } from "@/lib/constants";
 
 const INTERVAL_OPTS: Record<string, number> = {
   "15 min": 15, "30 min": 30, "1 hour": 60,
   "2 hours": 120, "4 hours": 240, "8 hours": 480,
 };
-
-function fmtInterval(minutes: number): string {
-  if (minutes < 60) return `Every ${minutes}min`;
-  const h = minutes / 60;
-  return h === 1 ? "Every 1h" : `Every ${h}h`;
-}
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  if (isNaN(diff)) return 'just now';
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-function fmtNext(iso: string | null, lastRun: string | null): string {
-  if (!iso) return "—";
-  const diff = new Date(iso).getTime() - Date.now();
-  if (diff < 0) return lastRun ? "ready" : "—";
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "soon";
-  if (mins < 60) return `in ${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  return `in ${hrs}h`;
-}
 
 interface Props {
   onRunRoutine?: (prompt: string) => void;
@@ -421,7 +393,7 @@ export default function RoutinesManager({ onRunRoutine, apiOk, onCheckApi }: Pro
                 color: !isActive ? "var(--muted-foreground)" : !r.next_run ? "var(--muted-foreground)" : "var(--foreground)",
                 fontSize: "0.72rem",
               }}>
-                {!isActive ? "disabled" : fmtNext(r.next_run, r.last_run)}
+                {!isActive ? "disabled" : fmtNextRun(r.next_run, r.last_run)}
               </span>
 
               {/* Actions inline */}

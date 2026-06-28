@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "preciz"
+version = "0.1.0"
+description = "Preciz — Investment Research Agent CLI & SDK"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+dependencies = [
+    "praw>=7.7.0",
+    "openai>=1.0.0",
+    "httpx>=0.24.0",
+    "python-dotenv>=1.0.0",
+    "pydantic>=2.0.0",
+    "scrapling>=0.4.0",
+    "curl_cffi>=0.5.0",
+    "playwright>=1.30",
+    "rookiepy>=0.2.0",
+    "rich>=13.0.0",
+    "typer>=0.9.0",
+    "sse-starlette>=1.0.0",
+]
+[project.optional-dependencies]
+upstox = []
+indmoney = []
+redis = ["redis>=5.0.0"]
+dev = ["pytest>=7.0", "pytest-asyncio>=0.21", "pytest-mock>=3.0"]
+test = ["pytest>=7.0", "pytest-asyncio>=0.21", "pytest-mock>=3.0"]
+
+[project.scripts]
+preciz = "preciz.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["preciz*", "summarizer*", "fetcher*"]
+
+[tool.setuptools]
+py-modules = ["utils"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.txt"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

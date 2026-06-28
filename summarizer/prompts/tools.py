@@ -147,6 +147,24 @@ TOOL_DEFINITIONS = [
         ),
     },
     {
+        "name": "leetcode_discuss",
+        "format": "`<tool=leetcode_discuss>category</tool>`",
+        "examples": [
+            "`<tool=leetcode_discuss></tool>`",
+            "`<tool=leetcode_discuss>interview-question</tool>`",
+            "`<tool=leetcode_discuss>general-discussion</tool>`",
+            "`<tool=leetcode_discuss>career</tool>`",
+        ],
+        "rules": (
+            "Scrape recent posts from LeetCode Discuss. "
+            "Leave category empty for the main feed, or specify one of: "
+            "interview-question, general-discussion, career, competitive-programming. "
+            "Returns up to 20 posts with title, tags, votes, comments, author, "
+            "and full post content. Use this when the user asks about LeetCode "
+            "discussions, coding interview questions, or DSA topics."
+        ),
+    },
+    {
         "name": "bash",
         "format": "`<tool=bash>date/time command</tool>`",
         "examples": [

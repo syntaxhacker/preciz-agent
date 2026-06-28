@@ -1,11 +1,13 @@
 "use client";
 
+import React from "react";
+
 interface Props {
   suggestions: string[];
   onSelect: (s: string) => void;
 }
 
-export default function Suggestions({ suggestions, onSelect }: Props) {
+export default React.memo(function Suggestions({ suggestions, onSelect }: Props) {
   if (!suggestions?.length) return null;
   return (
     <div
@@ -48,4 +50,4 @@ export default function Suggestions({ suggestions, onSelect }: Props) {
       ))}
     </div>
   );
-}
+});

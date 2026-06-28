@@ -152,12 +152,11 @@ def _stream_agent_round(messages, model, max_tokens):
 def _call_llm_json(messages, model):
     client = get_client(model)
     model = model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
+    kwargs = dict(model=model, messages=messages, temperature=0.3, max_tokens=8000)
+    # Some models don't support response_format; try without it first
     for attempt in range(_MAX_RETRIES):
         try:
-            response = client.chat.completions.create(
-                model=model, messages=messages, temperature=0.3,
-                max_tokens=8000, response_format={"type": "json_object"},
-            )
+            response = client.chat.completions.create(**kwargs)
             if hasattr(response, "error") and response.error:
                 if attempt < _MAX_RETRIES - 1:
                     time.sleep(2 ** attempt)
@@ -169,14 +168,16 @@ def _call_llm_json(messages, model):
                     time.sleep(2 ** attempt)
                     continue
                 raise RuntimeError("Model returned null content")
-            return json.loads(content)
+            data = json.loads(_strip_code_fences(content))
+            _attach_usage(data, response)
+            return data
         except json.JSONDecodeError:
             if attempt < _MAX_RETRIES - 1:
                 time.sleep(2 ** attempt)
                 continue
             try:
                 content = _call_llm(messages, model, max_tokens=8000)
-                return json.loads(content)
+                return json.loads(_strip_code_fences(content))
             except Exception:
                 return {"summaries": []}
         except Exception:
@@ -185,10 +186,35 @@ def _call_llm_json(messages, model):
                 continue
             try:
                 content = _call_llm(messages, model, max_tokens=8000)
-                return json.loads(content)
+                return json.loads(_strip_code_fences(content))
             except Exception:
                 return {"summaries": []}
     raise RuntimeError("Max retries exceeded")
+
+
+def _attach_usage(data: dict, response):
+    """Attach token usage to the returned data dict if available."""
+    try:
+        usage = response.usage
+        if usage:
+            data["_usage"] = {
+                "prompt_tokens": usage.prompt_tokens or 0,
+                "completion_tokens": usage.completion_tokens or 0,
+                "total_tokens": usage.total_tokens or (usage.prompt_tokens or 0) + (usage.completion_tokens or 0),
+            }
+    except Exception:
+        pass
+
+
+def _strip_code_fences(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
 
 
 @dataclass
@@ -202,195 +228,238 @@ class FinalResponse:
     text: str
 
 
-def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) -> str:
-    from fetcher.reddit_client import (
-        fetch_posts_with_comments, search_posts, search_all_reddit,
-        fetch_multi_subreddit, fetch_posts_by_urls,
-        fetch_home_feed, hide_posts,
-    )
+def _handle_web_search(tool_input: str, user_id: str | None) -> str:
     from fetcher.web_search import search_news
-    from fetcher.article_extractor import fetch_article_content, fetch_articles
+    from fetcher.article_extractor import fetch_articles as batch_fetch
 
-    if tool_name == "web_search":
-        results = search_news(tool_input, limit=FETCH_WEB_LIMIT)
-        search_text = _format_tool_results(results, "web")
+    results = search_news(tool_input, limit=FETCH_WEB_LIMIT)
+    search_text = _format_tool_results(results, "web")
 
-        # Auto-fetch articles from search result URLs (deterministic, no LLM prompt needed)
-        from fetcher.article_extractor import fetch_articles as _batch_fetch
-        urls = list(dict.fromkeys(r.get("url", "") for r in results if r.get("url")))[:3]
-        if urls:
-            try:
-                articles = _batch_fetch(urls)
-                blocks = []
-                for a in articles:
-                    title = a.get("title", "")
-                    content = a.get("content", "")[:2000]
-                    method = a.get("method", "unknown")
-                    url = a.get("url", "")
-                    error = a.get("error")
-                    clen = len(content)
-                    if (error and not content) or method == "none":
-                        blocks.append(f"❌ **{url}** — {error}")
-                    else:
-                        blocks.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {clen} chars)")
-                articles_text = "\n\n---\n\n".join(blocks)
-                combined = f"{search_text}\n\n---\n\n## Fetched Articles\n\n{articles_text}"
-                return combined[:FORMAT_TOTAL_CAP]
-            except Exception:
-                pass
-        return search_text
+    urls = list(dict.fromkeys(r.get("url", "") for r in results if r.get("url")))[:3]
+    if urls:
+        try:
+            articles = batch_fetch(urls)
+            blocks = []
+            for article in articles:
+                title = article.get("title", "")
+                content = article.get("content", "")[:2000]
+                method = article.get("method", "unknown")
+                url = article.get("url", "")
+                error = article.get("error")
+                content_len = len(content)
+                if (error and not content) or method == "none":
+                    blocks.append(f"❌ **{url}** — {error}")
+                else:
+                    blocks.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {content_len} chars)")
+            articles_text = "\n\n---\n\n".join(blocks)
+            combined = f"{search_text}\n\n---\n\n## Fetched Articles\n\n{articles_text}"
+            return combined[:FORMAT_TOTAL_CAP]
+        except Exception:
+            pass
+    return search_text
 
-    elif tool_name == "reddit_top":
-        parts = tool_input.split(":")
-        sub = parts[0].strip()
-        tf = parts[1].strip() if len(parts) > 1 else "7d"
-        listing = parts[2].strip() if len(parts) > 2 else "top"
-        posts = fetch_posts_with_comments(sub, tf, post_limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, listing=listing, user_id=user_id)
-        return _format_tool_results(posts, "reddit")
 
-    elif tool_name == "reddit_search":
-        parts = tool_input.split(":", 1)
-        sub = parts[0].strip()
-        query = parts[1].strip() if len(parts) > 1 else ""
-        if not sub:
-            posts = search_all_reddit(query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
-        else:
-            posts = search_posts(sub, query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
-        return _format_tool_results(posts, "reddit")
+def _handle_reddit_top(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import fetch_posts_with_comments
+    parts = tool_input.split(":")
+    subreddit = parts[0].strip()
+    time_filter = parts[1].strip() if len(parts) > 1 else "7d"
+    listing = parts[2].strip() if len(parts) > 2 else "top"
+    posts = fetch_posts_with_comments(subreddit, time_filter, post_limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, listing=listing, user_id=user_id)
+    return _format_tool_results(posts, "reddit")
 
-    elif tool_name == "multi_reddit":
-        parts = tool_input.split(":")
-        subs = parts[0].strip()
-        tf = parts[1].strip() if len(parts) > 1 else "7d"
-        listing = parts[2].strip() if len(parts) > 2 else "top"
-        posts = fetch_multi_subreddit(subs, tf, post_limit=FETCH_MULTI_POST_LIMIT, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing, user_id=user_id)
-        return _format_tool_results(posts, "reddit")
 
-    elif tool_name == "reddit_urls":
-        urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
-        posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
-        return _format_tool_results(posts, "reddit")
-
-    elif tool_name == "reddit_feed":
-        parts = tool_input.split(":")
-        listing = parts[0].strip() if len(parts) > 0 else "hot"
-        limit = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else 15
-        posts = fetch_home_feed(limit=limit, listing=listing, user_id=user_id)
-        if not posts:
-            return "No posts returned. Ensure REDDIT_USERNAME and REDDIT_PASSWORD are set in .env for authenticated access."
-        return _format_tool_results(posts, "reddit")
-
-    elif tool_name == "reddit_mark_read":
-        post_ids = [p.strip() for p in tool_input.replace(",", " ").split() if p.strip()]
-        return hide_posts(post_ids, user_id=user_id)
-
-    elif tool_name == "fetch_article":
-        article = fetch_article_content(tool_input.strip())
-        content = article.get("content", "")
-        title = article.get("title", "")
-        method = article.get("method", "unknown")
-        error = article.get("error")
-        clen = len(content)
-        if (error and not content) or (method == "none"):
-            return f"❌ **Failed to fetch**: `{tool_input.strip()}` — {error}"
-        return f"# {title}\n\n{content}\n\n(Extraction method: {method}, {clen} chars)"
-
-    elif tool_name == "fetch_articles":
-        urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
-        articles = fetch_articles(urls)
-        parts = []
-        for a in articles:
-            title = a.get("title", "")
-            content = a.get("content", "")[:2000]
-            method = a.get("method", "unknown")
-            url = a.get("url", "")
-            error = a.get("error")
-            clen = len(content)
-            if (error and not content) or (method == "none"):
-                parts.append(f"❌ **{url}** — {error}")
-            else:
-                parts.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {clen} chars)")
-        return "\n\n---\n\n".join(parts) or "No articles could be fetched."
-
-    elif tool_name == "generate_report":
-        params = json.loads(tool_input)
-        return _execute_generate_report(params, user_id=user_id)
-
-    elif tool_name == "fact_check":
-        return _execute_fact_check(tool_input)
-
-    elif tool_name == "linkedin_jobs":
-        from fetcher.linkedin_jobs import (
-            scrape_linkedin_jobs,
-            format_jobs_for_llm,
-        )
-        jobs = scrape_linkedin_jobs(
-            tool_input,
-            location="India",
-            max_pages=1,
-            headless=True,
-        )
-        return format_jobs_for_llm(jobs)
-
-    elif tool_name == "bash":
-        return _execute_bash(tool_input)
-
-    elif tool_name == "indmoney_portfolio":
-        from fetcher.indmoney_client import format_portfolio, is_enabled
-        if not is_enabled(user_id):
-            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
-        return format_portfolio(user_id=user_id)
-
-    elif tool_name == "indmoney_price":
-        from fetcher.indmoney_client import format_price, is_enabled
-        if not is_enabled(user_id):
-            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
-        return format_price(tool_input.strip().upper(), user_id=user_id)
-
-    elif tool_name == "indmoney_quote":
-        from fetcher.indmoney_client import format_quote, is_enabled
-        if not is_enabled(user_id):
-            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
-        return format_quote(tool_input.strip().upper(), user_id=user_id)
-
-    elif tool_name == "indmoney_holdings":
-        from fetcher.indmoney_client import format_holdings, is_enabled
-        if not is_enabled(user_id):
-            return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
-        return format_holdings(user_id=user_id)
-
-    elif tool_name == "upstox_price":
-        return _execute_upstox_price(tool_input.strip().upper())
-
-    elif tool_name == "upstox_quote":
-        return _execute_upstox_quote(tool_input.strip().upper())
-
-    elif tool_name == "upstox_funds":
-        return _execute_upstox_funds()
-
-    elif tool_name == "upstox_positions":
-        return _execute_upstox_positions()
-
-    elif tool_name == "upstox_intraday":
-        parts = tool_input.split(":", 1)
-        symbol = parts[0].strip().upper()
-        interval = parts[1].strip() if len(parts) > 1 else "5"
-        return _execute_upstox_intraday(symbol, interval)
-
-    elif tool_name == "upstox_option_chain":
-        parts = tool_input.split(":", 1)
-        symbol = parts[0].strip().upper()
-        expiry = parts[1].strip() if len(parts) > 1 else ""
-        return _execute_upstox_option_chain(symbol, expiry)
-
-    elif tool_name == "upstox_historical":
-        parts = tool_input.split(":", 1)
-        symbol = parts[0].strip().upper()
-        interval = parts[1].strip() if len(parts) > 1 else "day"
-        return _execute_upstox_historical(symbol, interval)
-
+def _handle_reddit_search(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import search_posts, search_all_reddit
+    parts = tool_input.split(":", 1)
+    subreddit = parts[0].strip()
+    query = parts[1].strip() if len(parts) > 1 else ""
+    if not subreddit:
+        posts = search_all_reddit(query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
     else:
+        posts = search_posts(subreddit, query, "7d", limit=FETCH_POST_LIMIT, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
+    return _format_tool_results(posts, "reddit")
+
+
+def _handle_multi_reddit(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import fetch_multi_subreddit
+    parts = tool_input.split(":")
+    subreddits = parts[0].strip()
+    time_filter = parts[1].strip() if len(parts) > 1 else "7d"
+    listing = parts[2].strip() if len(parts) > 2 else "top"
+    posts = fetch_multi_subreddit(subreddits, time_filter, post_limit=FETCH_MULTI_POST_LIMIT, comment_limit=FETCH_MULTI_COMMENT_LIMIT, listing=listing, user_id=user_id)
+    return _format_tool_results(posts, "reddit")
+
+
+def _handle_reddit_urls(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import fetch_posts_by_urls
+    urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
+    posts = fetch_posts_by_urls(urls, comment_limit=FETCH_COMMENT_LIMIT, user_id=user_id)
+    return _format_tool_results(posts, "reddit")
+
+
+def _handle_reddit_feed(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import fetch_home_feed
+    parts = tool_input.split(":")
+    listing = parts[0].strip() if len(parts) > 0 else "hot"
+    limit = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else 15
+    posts = fetch_home_feed(limit=limit, listing=listing, user_id=user_id)
+    if not posts:
+        return "No posts returned. Ensure REDDIT_USERNAME and REDDIT_PASSWORD are set in .env for authenticated access."
+    return _format_tool_results(posts, "reddit")
+
+
+def _handle_reddit_mark_read(tool_input: str, user_id: str | None) -> str:
+    from fetcher.reddit_client import hide_posts
+    post_ids = [p.strip() for p in tool_input.replace(",", " ").split() if p.strip()]
+    return hide_posts(post_ids, user_id=user_id)
+
+
+def _handle_fetch_article(tool_input: str, user_id: str | None) -> str:
+    from fetcher.article_extractor import fetch_article_content
+    article = fetch_article_content(tool_input.strip())
+    content = article.get("content", "")
+    title = article.get("title", "")
+    method = article.get("method", "unknown")
+    error = article.get("error")
+    content_len = len(content)
+    if (error and not content) or (method == "none"):
+        return f"❌ **Failed to fetch**: `{tool_input.strip()}` — {error}"
+    return f"# {title}\n\n{content}\n\n(Extraction method: {method}, {content_len} chars)"
+
+
+def _handle_fetch_articles(tool_input: str, user_id: str | None) -> str:
+    from fetcher.article_extractor import fetch_articles
+    urls = [u.strip() for u in tool_input.split("\n") if u.strip()]
+    articles = fetch_articles(urls)
+    parts = []
+    for article in articles:
+        title = article.get("title", "")
+        content = article.get("content", "")[:2000]
+        method = article.get("method", "unknown")
+        url = article.get("url", "")
+        error = article.get("error")
+        content_len = len(content)
+        if (error and not content) or (method == "none"):
+            parts.append(f"❌ **{url}** — {error}")
+        else:
+            parts.append(f"## [{title}]({url})\n\n{content}\n\n(Extraction method: {method}, {content_len} chars)")
+    return "\n\n---\n\n".join(parts) or "No articles could be fetched."
+
+
+def _handle_generate_report(tool_input: str, user_id: str | None) -> str:
+    params = json.loads(tool_input)
+    return _execute_generate_report(params, user_id=user_id)
+
+
+def _handle_fact_check(tool_input: str, user_id: str | None) -> str:
+    return _execute_fact_check(tool_input)
+
+
+def _handle_linkedin_jobs(tool_input: str, user_id: str | None) -> str:
+    from fetcher.linkedin_jobs import scrape_linkedin_jobs, format_jobs_for_llm
+    jobs = scrape_linkedin_jobs(tool_input, location="India", max_pages=1, headless=True)
+    return format_jobs_for_llm(jobs)
+
+
+def _handle_leetcode_discuss(tool_input: str, user_id: str | None) -> str:
+    from fetcher.leetcode_discuss import scrape_leetcode_discuss, format_discuss_for_llm
+    category = tool_input.strip() if tool_input.strip() else ""
+    posts = scrape_leetcode_discuss(
+        category=category,
+        max_posts=20,
+        read_content=True,
+        headless=True,
+    )
+    return format_discuss_for_llm(posts)
+
+
+def _handle_bash(tool_input: str, user_id: str | None) -> str:
+    return _execute_bash(tool_input)
+
+
+def _handle_indmoney(tool_input: str, user_id: str | None, formatter: str) -> str:
+    from fetcher.indmoney_client import is_enabled
+    if not is_enabled(user_id):
+        return "INDmoney is not configured. Ask the user to add their INDmoney token in Settings."
+    from fetcher import indmoney_client
+    fn = getattr(indmoney_client, formatter)
+    if tool_input:
+        return fn(tool_input.strip().upper(), user_id=user_id)
+    return fn(user_id=user_id)
+
+
+def _handle_upstox_price(tool_input: str, user_id: str | None) -> str:
+    return _execute_upstox_price(tool_input.strip().upper())
+
+
+def _handle_upstox_quote(tool_input: str, user_id: str | None) -> str:
+    return _execute_upstox_quote(tool_input.strip().upper())
+
+
+def _handle_upstox_funds(tool_input: str, user_id: str | None) -> str:
+    return _execute_upstox_funds()
+
+
+def _handle_upstox_positions(tool_input: str, user_id: str | None) -> str:
+    return _execute_upstox_positions()
+
+
+def _handle_upstox_intraday(tool_input: str, user_id: str | None) -> str:
+    parts = tool_input.split(":", 1)
+    symbol = parts[0].strip().upper()
+    interval = parts[1].strip() if len(parts) > 1 else "5"
+    return _execute_upstox_intraday(symbol, interval)
+
+
+def _handle_upstox_option_chain(tool_input: str, user_id: str | None) -> str:
+    parts = tool_input.split(":", 1)
+    symbol = parts[0].strip().upper()
+    expiry = parts[1].strip() if len(parts) > 1 else ""
+    return _execute_upstox_option_chain(symbol, expiry)
+
+
+def _handle_upstox_historical(tool_input: str, user_id: str | None) -> str:
+    parts = tool_input.split(":", 1)
+    symbol = parts[0].strip().upper()
+    interval = parts[1].strip() if len(parts) > 1 else "day"
+    return _execute_upstox_historical(symbol, interval)
+
+
+TOOL_HANDLERS = {
+    "web_search": _handle_web_search,
+    "reddit_top": _handle_reddit_top,
+    "reddit_search": _handle_reddit_search,
+    "multi_reddit": _handle_multi_reddit,
+    "reddit_urls": _handle_reddit_urls,
+    "reddit_feed": _handle_reddit_feed,
+    "reddit_mark_read": _handle_reddit_mark_read,
+    "fetch_article": _handle_fetch_article,
+    "fetch_articles": _handle_fetch_articles,
+    "generate_report": _handle_generate_report,
+    "fact_check": _handle_fact_check,
+    "linkedin_jobs": _handle_linkedin_jobs,
+    "leetcode_discuss": _handle_leetcode_discuss,
+    "bash": _handle_bash,
+    "indmoney_portfolio": lambda inp, uid: _handle_indmoney(inp, uid, "format_portfolio"),
+    "indmoney_price": lambda inp, uid: _handle_indmoney(inp, uid, "format_price"),
+    "indmoney_quote": lambda inp, uid: _handle_indmoney(inp, uid, "format_quote"),
+    "indmoney_holdings": lambda inp, uid: _handle_indmoney(inp, uid, "format_holdings"),
+    "upstox_price": _handle_upstox_price,
+    "upstox_quote": _handle_upstox_quote,
+    "upstox_funds": _handle_upstox_funds,
+    "upstox_positions": _handle_upstox_positions,
+    "upstox_intraday": _handle_upstox_intraday,
+    "upstox_option_chain": _handle_upstox_option_chain,
+    "upstox_historical": _handle_upstox_historical,
+}
+
+
+def execute_tool(tool_name: str, tool_input: str, user_id: str | None = None) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
+    if handler is None:
         return f"Unknown tool: {tool_name}"
+    return handler(tool_input, user_id)
 
 
 def _get_upstox_client():
@@ -741,8 +810,30 @@ def _execute_fact_check(claim):
     )
 
 
+def _normalize_tool_args(tool_name: str, arg_dict: dict, raw_args_str: str | None = None) -> tuple[str, str]:
+    """Convert a tool name + argument dict into the canonical (tool_name, input_string) pair."""
+    if tool_name in ("web_search", "fetch_article", "fact_check"):
+        return tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", "")))
+    if tool_name == "reddit_top":
+        sub = arg_dict.get("subreddit", "wallstreetbets")
+        time_filter = arg_dict.get("time_filter", "7d")
+        return tool_name, f"{sub}:{time_filter}"
+    if tool_name == "reddit_search":
+        sub = arg_dict.get("subreddit", "")
+        query = arg_dict.get("query", "")
+        return tool_name, f"{sub}:{query}"
+    if tool_name == "linkedin_jobs":
+        query = arg_dict.get("query") or arg_dict.get("keywords") or ""
+        return tool_name, query
+    if tool_name == "generate_report":
+        return tool_name, json.dumps(arg_dict)
+    if tool_name == "bash" and raw_args_str is not None:
+        return tool_name, raw_args_str
+    return tool_name, json.dumps(arg_dict)
+
+
 def _parse_tool_calls(reply):
-    """Parse tool calls from LLM response, supporting both formats."""
+    """Parse tool calls from LLM response, supporting multiple formats."""
     # Format 1: <tool=name>input</tool> or <tool=name>input (missing close tag)
     matches = re.findall(r"<tool=(\w+)>(.*?)(?:</tool>|<\|end\|>|$)", reply, re.DOTALL)
     if matches:
@@ -773,6 +864,31 @@ def _parse_tool_calls(reply):
                 raw_text = re.sub(r"<[^>]+>", "", raw_text).strip()
                 raw_text = re.sub(r"\s+handle$", "", raw_text).strip()
                 return [(fallback.group(1), raw_text)]
+            # Ultra-fallback: strip all tags, extract key-value pairs
+            # from even badly malformed XML (mismatched tags, missing values, etc.)
+            stripped = re.sub(r"<[^>]+>", "\n", content)
+            lines = [l.strip() for l in stripped.split("\n") if l.strip()]
+            known_keys = {"name", "question", "dataset"}
+            tool = "rag_qa"
+            question = ""
+            dataset = "developer-portfolio"
+            for i, line in enumerate(lines):
+                if line not in known_keys:
+                    continue
+                if i + 1 < len(lines) and lines[i + 1] not in known_keys:
+                    val = lines[i + 1]
+                    if line == "name":
+                        tool = LONGCAT_NAME_MAP.get(val, val)
+                    elif line == "question":
+                        question = val
+                    elif line == "dataset":
+                        dataset = val
+            if not question:
+                vals = [l for l in lines if l not in known_keys]
+                if vals:
+                    question = " ".join(vals)
+            if question:
+                return [_normalize_tool_args(tool, {"question": question, "dataset": dataset})]
             return []
         raw_name = name_match.group(1)
         tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)
@@ -781,23 +897,7 @@ def _parse_tool_calls(reply):
             content, re.DOTALL,
         )
         arg_dict = {k: v.strip() for k, v in args}
-        if tool_name == "reddit_top":
-            sub = arg_dict.get("subreddit", "wallstreetbets")
-            tf = arg_dict.get("time_filter", "7d")
-            return [(tool_name, f"{sub}:{tf}")]
-        elif tool_name == "reddit_search":
-            sub = arg_dict.get("subreddit", "")
-            q = arg_dict.get("query", "")
-            return [(tool_name, f"{sub}:{q}")]
-        elif tool_name in ("web_search", "fetch_article", "fact_check"):
-            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
-        elif tool_name == "linkedin_jobs":
-            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
-            return [(tool_name, q)]
-        elif tool_name == "generate_report":
-            return [(tool_name, json.dumps(arg_dict))]
-        else:
-            return [(tool_name, json.dumps(arg_dict))]
+        return [_normalize_tool_args(tool_name, arg_dict)]
 
     # Format 5: <|tool_call_start|>[name(key='val', ...)]<|tool_call_end|>
     bracket = re.search(
@@ -808,30 +908,11 @@ def _parse_tool_calls(reply):
         raw_name = bracket.group(1)
         args_str = bracket.group(2).strip()
         tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)
-        # Parse key='val' or key="val" pairs
         arg_pairs = re.findall(r"(\w+)=['\"](.*?)['\"]", args_str)
         arg_dict = {k: v.strip() for k, v in arg_pairs}
-        if tool_name in ("web_search", "fetch_article", "fact_check"):
-            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
-        elif tool_name == "reddit_top":
-            sub = arg_dict.get("subreddit", "wallstreetbets")
-            tf = arg_dict.get("time_filter", "7d")
-            return [(tool_name, f"{sub}:{tf}")]
-        elif tool_name == "reddit_search":
-            sub = arg_dict.get("subreddit", "")
-            q = arg_dict.get("query", "")
-            return [(tool_name, f"{sub}:{q}")]
-        elif tool_name == "linkedin_jobs":
-            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
-            return [(tool_name, q)]
-        elif tool_name == "generate_report":
-            return [(tool_name, json.dumps(arg_dict))]
-        elif tool_name == "bash":
+        if not arg_pairs:
             return [(tool_name, args_str)]
-        elif not arg_pairs:
-            return [(tool_name, args_str)]
-        else:
-            return [(tool_name, json.dumps(arg_dict))]
+        return [_normalize_tool_args(tool_name, arg_dict, raw_args_str=args_str)]
 
     # Format 6: <tool_call>{"name":"...","arguments":{...}}</tool_call> (OpenAI JSON format)
     json_call = re.search(
@@ -844,24 +925,8 @@ def _parse_tool_calls(reply):
         try:
             arg_dict = json.loads(json_call.group(2))
         except json.JSONDecodeError:
-            pass
-        if tool_name in ("web_search", "fetch_article", "fact_check"):
-            return [(tool_name, arg_dict.get("query", arg_dict.get("url", arg_dict.get("claim", ""))))]
-        elif tool_name == "reddit_top":
-            sub = arg_dict.get("subreddit", "wallstreetbets")
-            tf = arg_dict.get("time_filter", "7d")
-            return [(tool_name, f"{sub}:{tf}")]
-        elif tool_name == "reddit_search":
-            sub = arg_dict.get("subreddit", "")
-            q = arg_dict.get("query", "")
-            return [(tool_name, f"{sub}:{q}")]
-        elif tool_name == "linkedin_jobs":
-            q = arg_dict.get("query") or arg_dict.get("keywords") or ""
-            return [(tool_name, q)]
-        elif tool_name == "generate_report":
-            return [(tool_name, json.dumps(arg_dict))]
-        else:
-            return [(tool_name, json.dumps(arg_dict))]
+            arg_dict = {}
+        return [_normalize_tool_args(tool_name, arg_dict)]
 
     return []
 
@@ -956,6 +1021,34 @@ def _detect_malformed_tool(reply):
     return None
 
 
+def _execute_and_yield_tools(new_calls, user_id, llm_msgs, continuation_msg="Continue your response.", preamble_note=None):
+    """Execute tools in parallel, yield ToolEvents, and append results to llm_msgs.
+
+    Returns the results dict mapping (name, input) -> result_text.
+    """
+    results = {}
+    with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
+        futures = {pool.submit(execute_tool, name, inp, user_id): (name, inp) for name, inp in new_calls}
+        for future in as_completed(futures):
+            name, inp = futures[future]
+            try:
+                result_text = future.result()
+            except Exception as e:
+                result_text = f"Tool error: {e}"
+            results[(name, inp)] = result_text
+            yield ToolEvent(name, inp, result_text)
+
+    for name, inp in new_calls:
+        result_text = results[(name, inp)]
+        llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
+        msg = f"## Tool Result ({name})\n{result_text}\n\n{continuation_msg}"
+        if preamble_note:
+            msg += preamble_note
+        llm_msgs.append({"role": "user", "content": msg})
+
+    time.sleep(0)
+
+
 def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
     from datetime import datetime
     from .prompts import AGENT_SYSTEM
@@ -1047,26 +1140,12 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
         if forced or not new_calls:
             continue
 
-        results = {}
-        with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
-            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in new_calls}
-            for future in as_completed(futures):
-                name, inp = futures[future]
-                try:
-                    result_text = future.result()
-                except Exception as e:
-                    result_text = f"Tool error: {e}"
-                results[(name, inp)] = result_text
-                yield ToolEvent(name, inp, result_text)
+        preamble_note = None
+        if preamble_flagged:
+            preamble_note = "\n\nCORRECTIVE NOTE: You included introductory text before the tool call. In future responses, output ONLY the tool tag — no words before or after."
+            preamble_flagged = False
 
-        for name, inp in new_calls:
-            result_text = results[(name, inp)]
-            llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
-            msg = f"## Tool Result ({name})\n{result_text}\n\nContinue your response."
-            if preamble_flagged:
-                msg += "\n\nCORRECTIVE NOTE: You included introductory text before the tool call. In future responses, output ONLY the tool tag — no words before or after."
-                preamble_flagged = False  # flag consumed
-            llm_msgs.append({"role": "user", "content": msg})
+        yield from _execute_and_yield_tools(new_calls, user_id, llm_msgs, preamble_note=preamble_note)
 
         # Yield GIL after tool execution so main event loop can process HTTP requests
         time.sleep(0)
@@ -1085,27 +1164,24 @@ def agent_chat(messages, model=None, max_rounds=MAX_ROUNDS, user_id=None):
         if not new_calls:
             break
         seen_tools.update(new_calls)
-        results = {}
-        with ThreadPoolExecutor(max_workers=min(len(new_calls), 5)) as pool:
-            futures = {pool.submit(execute_tool, n, i, user_id): (n, i) for n, i in new_calls}
-            for future in as_completed(futures):
-                name, inp = futures[future]
-                try:
-                    result_text = future.result()
-                except Exception as e:
-                    result_text = f"Tool error: {e}"
-                results[(name, inp)] = result_text
-                yield ToolEvent(name, inp, result_text)
-
-        for name, inp in new_calls:
-            result_text = results[(name, inp)]
-            llm_msgs.append({"role": "assistant", "content": f"<tool={name}>{inp}</tool>"})
-            llm_msgs.append({
-                "role": "user",
-                "content": f"## Tool Result ({name})\n{result_text}\n\nYou MUST now respond to the user in natural language. Do NOT call any more tools."
-            })
+        yield from _execute_and_yield_tools(
+            new_calls, user_id, llm_msgs,
+            continuation_msg="You MUST now respond to the user in natural language. Do NOT call any more tools.",
+        )
     clean = _strip_tool_tags(reply)
     yield FinalResponse(clean if clean else reply)
+
+
+def _build_report_header(mode: str, subreddit: str, query: str | None, subreddits: str | None) -> str:
+    """Build the display header for a report based on mode."""
+    if mode in ("search", "urls") and query:
+        return f"🔍 '{query}' in r/{subreddit}"
+    if mode == "webnews" and query:
+        return f"🌐 Web News: {query}"
+    if mode == "multi":
+        names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
+        return "📊 " + " + ".join(f"r/{n}" for n in names)
+    return f"r/{subreddit}"
 
 
 def generate_complete_report(posts, subreddit, time_filter, model=None, mode="top", query=None, subreddits=None):
@@ -1131,57 +1207,9 @@ def generate_complete_report(posts, subreddit, time_filter, model=None, mode="to
 def _generate_one_shot(posts, subreddit, time_filter, model, strategy, mode="top", query=None, subreddits=None):
     from .prompts import ONE_SHOT_PROMPTS, build_report_kwargs
 
-    MAX_COMMENT_CHARS = 1500
-    post_blocks = []
-    for i, p in enumerate(posts, 1):
-        sub_tag = f" | r/{p.get('subreddit_name', subreddit)}" if mode == "multi" else ""
-        if mode == "webnews":
-            quality = p.get("_full_content", False)
-            badge = "✅ Full Content" if quality else "⚠️ Snippet Only"
-            published = p.get("published", p.get("created_utc", ""))
-            if isinstance(published, (int, float)):
-                from datetime import datetime
-                published = datetime.fromtimestamp(published).strftime("%Y-%m-%d")
-            post_block = f"""### {i}. {p.get('title', 'Untitled')}
-**Source:** {p.get('author', 'news')} | **Published:** {published} | **Quality:** {badge}
-**URL:** {p.get('permalink', 'N/A')}
-
-**Content:**
-{p.get('selftext', '') or 'No content available.'}"""
-        else:
-            comments_lines = []
-            for c in p.get("comments", []):
-                if c.get("score", 0) < MIN_COMMENT_SCORE:
-                    continue
-                body = c.get("body", "")
-                if len(body) > MAX_COMMENT_CHARS:
-                    body = body[:MAX_COMMENT_CHARS] + "... [truncated]"
-                comments_lines.append(
-                    f"- u/{c.get('author', '[deleted]')} (+{c.get('score', 0)}): {body}"
-                )
-            comments_text = "\n".join(comments_lines) or "No comments available."
-            post_block = f"""### Post {i}: {p.get('title', 'Untitled')}
-**Author:** u/{p.get('author', '[deleted]')} | **Score:** {p.get('score', 0)} | **Comments:** {p.get('num_comments', 0)}{sub_tag}
-**URL:** {p.get('permalink', 'N/A')}
-
-**Content:**
-{p.get('selftext', '') or 'No text content.'}
-
-**Top Comments:**
-{comments_text}"""
-        post_blocks.append(post_block)
-
+    post_blocks = _format_post_blocks(posts, mode=mode, subreddit=subreddit)
     posts_section = "\n\n".join(post_blocks)
-
-    if mode in ("search", "urls") and query:
-        header = f"🔍 '{query}' in r/{subreddit}"
-    elif mode == "webnews" and query:
-        header = f"🌐 Web News: {query}"
-    elif mode == "multi":
-        names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
-        header = "📊 " + " + ".join(f"r/{n}" for n in names)
-    else:
-        header = f"r/{subreddit}"
+    header = _build_report_header(mode, subreddit, query, subreddits)
 
     sys_prompt, user_prompt_template = ONE_SHOT_PROMPTS[mode]
     user_prompt = user_prompt_template.format(
@@ -1200,15 +1228,7 @@ def _generate_batch(posts, subreddit, time_filter, model, strategy, mode="top", 
     batch_size = strategy["batch_size"]
     all_summaries = []
 
-    if mode in ("search", "urls") and query:
-        header = f"🔍 '{query}' in r/{subreddit}"
-    elif mode == "webnews" and query:
-        header = f"🌐 Web News: {query}"
-    elif mode == "multi":
-        names = [s.strip() for s in subreddits.split(",") if s.strip()] if subreddits else [subreddit]
-        header = "📊 " + " + ".join(f"r/{n}" for n in names)
-    else:
-        header = f"r/{subreddit}"
+    header = _build_report_header(mode, subreddit, query, subreddits)
 
     for start in range(0, len(posts), batch_size):
         batch = posts[start:start + batch_size]
