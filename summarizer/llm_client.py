@@ -362,6 +362,18 @@ def _handle_linkedin_jobs(tool_input: str, user_id: str | None) -> str:
     return format_jobs_for_llm(jobs)
 
 
+def _handle_leetcode_discuss(tool_input: str, user_id: str | None) -> str:
+    from fetcher.leetcode_discuss import scrape_leetcode_discuss, format_discuss_for_llm
+    category = tool_input.strip() if tool_input.strip() else ""
+    posts = scrape_leetcode_discuss(
+        category=category,
+        max_posts=20,
+        read_content=True,
+        headless=True,
+    )
+    return format_discuss_for_llm(posts)
+
+
 def _handle_bash(tool_input: str, user_id: str | None) -> str:
     return _execute_bash(tool_input)
 
@@ -427,6 +439,7 @@ TOOL_HANDLERS = {
     "generate_report": _handle_generate_report,
     "fact_check": _handle_fact_check,
     "linkedin_jobs": _handle_linkedin_jobs,
+    "leetcode_discuss": _handle_leetcode_discuss,
     "bash": _handle_bash,
     "indmoney_portfolio": lambda inp, uid: _handle_indmoney(inp, uid, "format_portfolio"),
     "indmoney_price": lambda inp, uid: _handle_indmoney(inp, uid, "format_price"),
@@ -851,6 +864,31 @@ def _parse_tool_calls(reply):
                 raw_text = re.sub(r"<[^>]+>", "", raw_text).strip()
                 raw_text = re.sub(r"\s+handle$", "", raw_text).strip()
                 return [(fallback.group(1), raw_text)]
+            # Ultra-fallback: strip all tags, extract key-value pairs
+            # from even badly malformed XML (mismatched tags, missing values, etc.)
+            stripped = re.sub(r"<[^>]+>", "\n", content)
+            lines = [l.strip() for l in stripped.split("\n") if l.strip()]
+            known_keys = {"name", "question", "dataset"}
+            tool = "rag_qa"
+            question = ""
+            dataset = "developer-portfolio"
+            for i, line in enumerate(lines):
+                if line not in known_keys:
+                    continue
+                if i + 1 < len(lines) and lines[i + 1] not in known_keys:
+                    val = lines[i + 1]
+                    if line == "name":
+                        tool = LONGCAT_NAME_MAP.get(val, val)
+                    elif line == "question":
+                        question = val
+                    elif line == "dataset":
+                        dataset = val
+            if not question:
+                vals = [l for l in lines if l not in known_keys]
+                if vals:
+                    question = " ".join(vals)
+            if question:
+                return [_normalize_tool_args(tool, {"question": question, "dataset": dataset})]
             return []
         raw_name = name_match.group(1)
         tool_name = LONGCAT_NAME_MAP.get(raw_name, raw_name)

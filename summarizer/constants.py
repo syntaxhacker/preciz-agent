@@ -101,8 +101,10 @@ LONGCAT_NAME_MAP = {
     "multi_reddit": "multi_reddit",
     "reddit_urls": "reddit_urls",
     "linkedin_jobs": "linkedin_jobs",
+    "leetcode_discuss": "leetcode_discuss",
     "reddit_feed": "reddit_feed",
     "hide_posts": "reddit_mark_read",
+    "rag_qa": "rag_qa",
 }
 
 # ── All known tool names ────────────────────────────────────────────────────
@@ -110,8 +112,8 @@ LONGCAT_NAME_MAP = {
 ALL_TOOLS = [
     "web_search", "reddit_top", "reddit_search", "multi_reddit",
     "reddit_urls", "fetch_article", "fetch_articles",
-    "generate_report", "fact_check", "linkedin_jobs", "bash",
-    "reddit_feed", "reddit_mark_read",
+    "generate_report", "fact_check", "linkedin_jobs", "leetcode_discuss", "bash",
+    "reddit_feed", "reddit_mark_read", "rag_qa",
 ]
 
 ALL_TOOLS_PATTERN = "|".join(ALL_TOOLS)
